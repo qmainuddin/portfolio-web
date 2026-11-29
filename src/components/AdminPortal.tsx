@@ -20,6 +20,12 @@ import {
   Clock,
   Mail,
   Phone,
+  Activity,
+  Globe,
+  MapPin,
+  ChevronDown,
+  ChevronUp,
+  Terminal,
 } from 'lucide-react';
 
 interface ResumeStats {
@@ -43,10 +49,36 @@ interface LeadRecord {
   created_at: string;
 }
 
-export default function AdminPortal() {
+interface TrafficRecord {
+  id: string;
+  ip_address: string;
+  place: string;
+  city: string;
+  region: string;
+  country: string;
+  country_code: string;
+  isp?: string;
+  timezone?: string;
+  path: string;
+  method: string;
+  user_agent: string;
+  referer?: string | null;
+  accept_language?: string | null;
+  metadata?: Record<string, any>;
+  frequency: number;
+  total_hits: number;
+  first_hit_at: string;
+  last_hit_at: string;
+}
+
+interface AdminPortalProps {
+  initialTab?: 'resume' | 'leads' | 'traffic';
+}
+
+export default function AdminPortal({ initialTab = 'resume' }: AdminPortalProps) {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [adminUsername, setAdminUsername] = useState<string>('qmain');
-  const [activeTab, setActiveTab] = useState<'resume' | 'leads'>('resume');
+  const [activeTab, setActiveTab] = useState<'resume' | 'leads' | 'traffic'>(initialTab);
 
   // Login Form States
   const [loginUser, setLoginUser] = useState('');
@@ -70,6 +102,16 @@ export default function AdminPortal() {
   const [leadsFilter, setLeadsFilter] = useState<string>('all');
   const [leadsSearch, setLeadsSearch] = useState<string>('');
 
+  // Site Traffic States (72 Hours Window + Load More Pagination)
+  const [traffic, setTraffic] = useState<TrafficRecord[]>([]);
+  const [trafficTotal, setTrafficTotal] = useState<number>(0);
+  const [trafficHasMore, setTrafficHasMore] = useState<boolean>(false);
+  const [trafficLoading, setTrafficLoading] = useState<boolean>(false);
+  const [trafficLoadingMore, setTrafficLoadingMore] = useState<boolean>(false);
+  const [trafficSearch, setTrafficSearch] = useState<string>('');
+  const [expandedTrafficId, setExpandedTrafficId] = useState<string | null>(null);
+  const TRAFFIC_PAGE_LIMIT = 15;
+
   // Check initial session
   useEffect(() => {
     checkSession();
@@ -85,6 +127,7 @@ export default function AdminPortal() {
           setAdminUsername(data.user?.username || 'qmain');
           setResumeStats(data.resume);
           fetchLeads();
+          fetchTraffic(0, false, trafficSearch);
           return;
         }
       }
@@ -155,6 +198,47 @@ export default function AdminPortal() {
     } finally {
       setLeadsLoading(false);
     }
+  };
+
+  const fetchTraffic = async (offset = 0, append = false, searchQuery = trafficSearch) => {
+    if (append) {
+      setTrafficLoadingMore(true);
+    } else {
+      setTrafficLoading(true);
+    }
+    try {
+      const params = new URLSearchParams({
+        hours: '72',
+        offset: String(offset),
+        limit: String(TRAFFIC_PAGE_LIMIT),
+      });
+      if (searchQuery.trim()) {
+        params.set('search', searchQuery.trim());
+      }
+      const res = await fetch(`/api/admin/traffic?${params.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          if (append) {
+            setTraffic(prev => [...prev, ...json.data]);
+          } else {
+            setTraffic(json.data);
+          }
+          setTrafficTotal(json.pagination?.total ?? json.data.length);
+          setTrafficHasMore(Boolean(json.pagination?.hasMore));
+        }
+      }
+    } catch (err) {
+      console.warn('Could not fetch site traffic:', err);
+    } finally {
+      setTrafficLoading(false);
+      setTrafficLoadingMore(false);
+    }
+  };
+
+  const handleLoadMoreTraffic = () => {
+    if (!trafficHasMore || trafficLoadingMore) return;
+    fetchTraffic(traffic.length, true, trafficSearch);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -410,7 +494,7 @@ export default function AdminPortal() {
       </div>
 
       {/* Tabs Navigation */}
-      <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-2">
         <button
           onClick={() => setActiveTab('resume')}
           className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
@@ -437,6 +521,31 @@ export default function AdminPortal() {
           <Users className="w-4 h-4" />
           <span>Inbound Leads & Submissions ({leads.length})</span>
         </button>
+
+        <button
+          onClick={() => {
+            setActiveTab('traffic');
+            fetchTraffic(0, false, trafficSearch);
+          }}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            activeTab === 'traffic'
+              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+          }`}
+        >
+          <Activity className="w-4 h-4" />
+          <span>Site Traffic (Last 72h) ({trafficTotal})</span>
+        </button>
+
+        <a
+          href="/admin/traffic"
+          className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900/70 hover:bg-slate-800 text-[11px] font-mono text-emerald-400 transition"
+          title="Open dedicated 72-hour traffic web page"
+        >
+          <Globe className="w-3.5 h-3.5" />
+          <span>Dedicated Traffic Page (/admin/traffic)</span>
+          <ExternalLink className="w-3 h-3 opacity-70" />
+        </a>
       </div>
 
       {/* Tab 1: Resume Upload & Management */}
@@ -725,6 +834,275 @@ export default function AdminPortal() {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Tab 3: Site Traffic (Last 72 Hours) */}
+      {activeTab === 'traffic' && (
+        <div className="rounded-2xl border border-slate-800 bg-[#0e1d16] p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-bold text-white tracking-tight">
+                  Site Traffic Telemetry (Last 72 Hours)
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-mono font-semibold text-emerald-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  Live 72h Window
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Tracks visitor IP, place/district, city, country, timestamps, full request metadata, and session frequency (incremented when the same IP hits beyond a 5-minute window).
+              </p>
+            </div>
+
+            {/* Search & Refresh */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="absolute left-2.5 top-2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Filter IP, city, country, path..."
+                  value={trafficSearch}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setTrafficSearch(val);
+                    fetchTraffic(0, false, val);
+                  }}
+                  className="rounded-lg border border-slate-700 bg-slate-900 py-1.5 pl-8 pr-3 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500 w-52 sm:w-64"
+                />
+              </div>
+
+              <button
+                onClick={() => fetchTraffic(0, false, trafficSearch)}
+                className="p-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300"
+                title="Refresh traffic logs"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${trafficLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {/* Summary KPI Bar */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
+              <div className="text-[10px] font-mono uppercase text-slate-400">Unique IPs (Last 72h)</div>
+              <div className="text-xl font-bold text-white mt-0.5 font-mono">{trafficTotal}</div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
+              <div className="text-[10px] font-mono uppercase text-slate-400">5-Min Window Sessions (Loaded)</div>
+              <div className="text-xl font-bold text-emerald-400 mt-0.5 font-mono">
+                {traffic.reduce((acc, item) => acc + (item.frequency || 1), 0)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
+              <div className="text-[10px] font-mono uppercase text-slate-400">Total Raw Server Hits (Loaded)</div>
+              <div className="text-xl font-bold text-cyan-400 mt-0.5 font-mono">
+                {traffic.reduce((acc, item) => acc + (item.total_hits || 1), 0)}
+              </div>
+            </div>
+          </div>
+
+          {/* Traffic Table */}
+          {trafficLoading && traffic.length === 0 ? (
+            <div className="text-center py-12 text-slate-400 text-xs font-mono">
+              <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-emerald-400" />
+              Loading 72-hour site traffic telemetry...
+            </div>
+          ) : traffic.length === 0 ? (
+            <div className="text-center py-12 text-slate-400 text-xs">
+              No site traffic records found in the last 72 hours.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400 font-mono uppercase text-[10px]">
+                    <th className="pb-3 px-3">IP Address</th>
+                    <th className="pb-3 px-3">Place / District</th>
+                    <th className="pb-3 px-3">City</th>
+                    <th className="pb-3 px-3">Country</th>
+                    <th className="pb-3 px-3">Frequency (&gt;5m)</th>
+                    <th className="pb-3 px-3">Last Hit / First Hit</th>
+                    <th className="pb-3 px-3">Route &amp; Metadata</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                  {traffic.map(item => {
+                    const isExpanded = expandedTrafficId === item.id;
+                    const latestHitTime = item.metadata?.latest_activity_at || item.last_hit_at;
+                    return (
+                      <React.Fragment key={item.id}>
+                        <tr className="hover:bg-slate-900/50 transition">
+                          {/* IP Address */}
+                          <td className="py-3.5 px-3 align-top whitespace-nowrap font-mono">
+                            <div className="font-bold text-emerald-400">{item.ip_address}</div>
+                            {item.isp && (
+                              <div className="text-[10px] text-slate-500 truncate max-w-[160px]" title={item.isp}>
+                                {item.isp}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Place in City / District / Suburb */}
+                          <td className="py-3.5 px-3 align-top whitespace-nowrap">
+                            <div className="flex items-center gap-1 text-slate-200">
+                              <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
+                              <span>{item.place || item.region || 'Metro Area'}</span>
+                            </div>
+                            {item.region && item.region !== item.place && (
+                              <div className="text-[10px] text-slate-500 ml-4">{item.region}</div>
+                            )}
+                          </td>
+
+                          {/* City */}
+                          <td className="py-3.5 px-3 align-top whitespace-nowrap font-medium text-white">
+                            {item.city || 'Unknown City'}
+                          </td>
+
+                          {/* Country */}
+                          <td className="py-3.5 px-3 align-top whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-800/90 border border-slate-700 px-2 py-0.5 text-[11px] text-slate-200">
+                              <Globe className="w-3 h-3 text-cyan-400" />
+                              <span>{item.country || 'Unknown'}</span>
+                              {item.country_code && item.country_code !== 'XX' && (
+                                <span className="font-mono text-[10px] text-slate-400">({item.country_code})</span>
+                              )}
+                            </span>
+                          </td>
+
+                          {/* Frequency (>5 mins) */}
+                          <td className="py-3.5 px-3 align-top whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                {item.frequency || 1}x
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-500">
+                                ({item.total_hits || 1} total hits)
+                              </span>
+                            </div>
+                          </td>
+
+                          {/* Timestamps */}
+                          <td className="py-3.5 px-3 align-top whitespace-nowrap font-mono text-[11px]">
+                            <div className="text-slate-200">
+                              {latestHitTime ? new Date(latestHitTime).toLocaleString() : 'N/A'}
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              First: {item.first_hit_at ? new Date(item.first_hit_at).toLocaleString() : 'N/A'}
+                            </div>
+                          </td>
+
+                          {/* Path & Expandable Request Metadata */}
+                          <td className="py-3.5 px-3 align-top">
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <span className="inline-block font-mono text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 mr-1.5">
+                                  {item.method || 'GET'}
+                                </span>
+                                <span className="font-mono text-xs text-slate-200">{item.path}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedTrafficId(isExpanded ? null : item.id)}
+                                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 px-2 py-1 text-[10px] font-mono text-slate-300 transition"
+                              >
+                                <Terminal className="w-3 h-3 text-emerald-400" />
+                                <span>Meta</span>
+                                {isExpanded ? (
+                                  <ChevronUp className="w-3 h-3" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3" />
+                                )}
+                              </button>
+                            </div>
+                            <div className="text-[10px] text-slate-500 truncate max-w-xs mt-1" title={item.user_agent}>
+                              {item.user_agent}
+                            </div>
+                          </td>
+                        </tr>
+
+                        {isExpanded && (
+                          <tr className="bg-slate-950/70">
+                            <td colSpan={7} className="p-4">
+                              <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 space-y-2">
+                                <div className="flex items-center justify-between text-[11px] font-mono text-emerald-400">
+                                  <span>Full Captured Request Metadata (JSON)</span>
+                                  <span>Timezone: {item.timezone || 'UTC'}</span>
+                                </div>
+                                <pre className="text-[11px] font-mono text-slate-300 overflow-x-auto max-h-60 p-2 rounded bg-black/40">
+                                  {JSON.stringify(
+                                    {
+                                      id: item.id,
+                                      ip_address: item.ip_address,
+                                      location: {
+                                        place: item.place,
+                                        city: item.city,
+                                        region: item.region,
+                                        country: item.country,
+                                        country_code: item.country_code,
+                                        isp: item.isp,
+                                        timezone: item.timezone,
+                                      },
+                                      request: {
+                                        method: item.method,
+                                        path: item.path,
+                                        user_agent: item.user_agent,
+                                        referer: item.referer,
+                                        accept_language: item.accept_language,
+                                      },
+                                      session_metrics: {
+                                        frequency_5m_window: item.frequency,
+                                        total_raw_hits: item.total_hits,
+                                        first_hit_at: item.first_hit_at,
+                                        last_hit_at: item.last_hit_at,
+                                      },
+                                      metadata: item.metadata,
+                                    },
+                                    null,
+                                    2
+                                  )}
+                                </pre>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Load More Pagination Footer */}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-800">
+            <div className="text-xs font-mono text-slate-400">
+              Showing <strong className="text-white">{traffic.length}</strong> of{' '}
+              <strong className="text-white">{trafficTotal}</strong> traffic records (Last 72 Hours)
+            </div>
+
+            {trafficHasMore && (
+              <button
+                type="button"
+                onClick={handleLoadMoreTraffic}
+                disabled={trafficLoadingMore}
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-bold text-white shadow-lg shadow-emerald-950/40 transition disabled:opacity-50"
+              >
+                {trafficLoadingMore ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Loading More Traffic...</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="w-3.5 h-3.5" />
+                    <span>Load More Traffic Data</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
