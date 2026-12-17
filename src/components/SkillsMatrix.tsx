@@ -62,8 +62,35 @@ const skillsData: SkillItem[] = [
     title: 'Ways of Working & Client Collaboration',
     recency: 'Continuous Practice',
     summary:
-      'Self-directed, end-to-end ownership of features from whiteboard to deployment. Cross-functional leadership, client-facing communication, technical trade-off analysis, and clear written and verbal collaboration.',
-    keywords: ['End-to-End Ownership', 'Client-Facing Delivery', 'Technical Leadership', 'Trade-Off Analysis', 'Agile / Jira', 'Code Reviews'],
+      'Self-directed, end-to-end ownership of features from whiteboard to deployment. Technical leadership on client features for Fiserv through a consultancy, reviewing production code, cross-functional and client-facing communication, technical trade-off analysis, and clear written and verbal collaboration.',
+    keywords: ['End-to-End Ownership', 'Consulting / Client Delivery', 'Technical Leadership', 'Production Code Review', 'Trade-Off Analysis', 'Agile / Jira'],
+  },
+  {
+    id: 'production-agents',
+    category: 'ai',
+    title: 'Production LLM Agents: Retrieval, Orchestration & Evaluation',
+    recency: 'Live in Production (2026)',
+    summary:
+      'Design, code and operate LLM agents that run in production: LangGraph state machines, typed schema gates with bounded repair, Qdrant retrieval, multi-provider routing with circuit breakers, token budgets, semantic and prompt caching, and LLM-as-judge evaluation. Tools integrated through Model Context Protocol (MCP) connectors with human approval gates; multi-agent coder/reviewer handoffs in the spirit of A2A.',
+    keywords: ['LangGraph', 'RAG / Qdrant', 'MCP', 'A2A concepts', 'Tool Integration', 'Evaluation / LLM-as-judge', 'Guardrails', 'Model Routing'],
+  },
+  {
+    id: 'security-integration',
+    category: 'cloud',
+    title: 'APIs, Enterprise Integration & Security',
+    recency: '9 Years Production',
+    summary:
+      'REST APIs and enterprise integrations for payment and government systems, JWT authentication and authorisation at the API gateway, PII redaction before prompts and logs (NZ Privacy Act 2020), secrets isolation, reverse-proxy TLS, least-exposure networking and CI/CD with automated tests.',
+    keywords: ['REST APIs', 'Enterprise Integration', 'JWT / Auth', 'Authorisation', 'PII Redaction', 'Cloud Security', 'DevOps', 'CI/CD'],
+  },
+  {
+    id: 'platform-evaluation',
+    category: 'leadership',
+    title: 'Platform & Model Provider Evaluation',
+    recency: 'Active Practice',
+    summary:
+      'Compare agent platforms, frameworks and model providers (Anthropic Claude, OpenAI GPT, Google Gemini, OpenRouter, Groq) on quality, latency, cost, limits and data handling, then route each task type to the option that meets the requirement, with automatic failover.',
+    keywords: ['Claude', 'GPT', 'Gemini', 'OpenRouter / Groq', 'Cost vs Quality', 'Requirements Fit', 'Failover'],
   },
 ];
 

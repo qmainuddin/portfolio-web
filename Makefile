@@ -36,7 +36,7 @@ clean: ## Clean build artifacts, temporary caches, and test coverage
 docker-build: ## Build the production Docker image locally
 	docker build -t portfolio-web:latest .
 
-docker-up: ## Start production container locally on 'stack' network
+docker-up: ## Start production container locally on 'stacknet' network
 	docker compose -f docker-compose.prod.yml up -d
 
 docker-down: ## Stop production container

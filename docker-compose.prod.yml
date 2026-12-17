@@ -26,10 +26,8 @@ services:
       - RESEND_NOTIFY_EMAIL=${RESEND_NOTIFY_EMAIL}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
-    ports:
-      - "4321:4321"
     networks:
-      - stack
+      - stacknet
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:4321/api/health || exit 1"]
       interval: 30s
@@ -38,5 +36,5 @@ services:
       start_period: 15s
 
 networks:
-  stack:
+  stacknet:
     external: true

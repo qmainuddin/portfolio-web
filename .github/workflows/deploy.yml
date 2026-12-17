@@ -100,7 +100,7 @@ jobs:
               "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" \
               "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" > "$APP_DIR/.env"
             echo "🌐 Configuring Docker network & starting containers..."
-            docker network inspect stack >/dev/null 2>&1 || docker network create stack
+            docker network inspect stacknet >/dev/null 2>&1 || docker network create stacknet
             cd "$APP_DIR" && docker compose -f docker-compose.prod.yml down --remove-orphans || true
             cd "$APP_DIR" && docker compose -f docker-compose.prod.yml up -d --build
             for net in $(docker inspect $(docker ps -q -f name=caddy) --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null); do

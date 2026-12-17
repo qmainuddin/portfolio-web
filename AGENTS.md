@@ -14,7 +14,7 @@ This file serves as the canonical directive and guidelines file for all AI codin
   - **Database & Storage**: [Supabase](https://supabase.com/) PostgreSQL (`resume_requests` table) + Supabase Storage for secure resume retrieval.
   - **Email Dispatch**: [Resend API](https://resend.com/) with branded HTML templates and fallback mock logger.
   - **AI Intent Classification**: Lightweight LLM API (Gemini / OpenAI) with deterministic fallback heuristics.
-  - **Infrastructure**: Docker multi-stage container attached to external Docker network `stack` behind a Hostinger VPS Caddy reverse proxy.
+  - **Infrastructure**: Docker multi-stage container attached to external Docker network `stacknet` behind a Hostinger VPS Caddy reverse proxy.
   - **CI/CD**: GitHub Actions (`.github/workflows/deploy.yml`) testing, building, and deploying via SSH.
 
 ---

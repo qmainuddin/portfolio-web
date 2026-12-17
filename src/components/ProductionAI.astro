@@ -1,0 +1,197 @@
+---
+import { HelpCircle, Wrench, Building2 } from 'lucide-react';
+
+// Every case below is drawn from work on the CV (Aperia/Fiserv, Vantage Labs, TigerIT)
+// or from systems running in production on this server (TradiePulse agent, AI operations platform).
+// Keep it that way: no invented employers, numbers or platforms.
+
+interface Case {
+  question: string;
+  where: string;
+  problem: string;
+  solution: string;
+  outcome: string;
+  tags: string[];
+}
+
+const groups: { title: string; intro: string; cases: Case[] }[] = [
+  {
+    title: 'LLM agents in production',
+    intro:
+      'Production AI, not prototypes: the failure modes that show up once real users, real money and real data hit an agent, and what I built to handle them.',
+    cases: [
+      {
+        question: 'What if the LLM returns malformed or invented output and your business logic acts on it?',
+        where: 'TradiePulse conversational agent (Python, LangGraph)',
+        problem:
+          'Free-text model output was flowing into job dispatch. A slightly wrong JSON shape or a guessed trade category meant the wrong tradesperson was contacted.',
+        solution:
+          'Modelled the conversation as a LangGraph state machine and put a typed schema gate (Pydantic) between the model and every control decision. Invalid output gets exactly one schema-anchored repair attempt, then a deterministic fallback, never a silent pass-through.',
+        outcome: 'No unstructured model text reaches matching or dispatch logic; every failure path is bounded and logged.',
+        tags: ['Orchestration', 'Evaluation', 'Python', 'LangGraph'],
+      },
+      {
+        question: 'What if your model provider goes down or starts rate-limiting in the middle of live traffic?',
+        where: 'TradiePulse agent and my multi-model AI operations platform',
+        problem:
+          'A single provider is a single point of failure. Outages and rate limits surfaced to customers as a broken chat.',
+        solution:
+          'Built a multi-model router with a circuit breaker: after three consecutive failures it switches to a fallback provider, then half-opens after 60 seconds to probe recovery. On my operations platform, work fails over across Claude, GPT and Gemini when a plan reaches 99.5% of its limit, and the next model resumes from the saved repo state.',
+        outcome: 'Provider incidents degrade to a different model instead of downtime.',
+        tags: ['Model providers', 'Resilience', 'Orchestration'],
+      },
+      {
+        question: 'What if customers type phone numbers, emails or IRD numbers into the chat?',
+        where: 'TradiePulse agent (NZ Privacy Act 2020)',
+        problem:
+          'Raw conversation text was about to be sent to third-party model APIs and written to interaction logs.',
+        solution:
+          'Added a PII redaction layer that strips NZ phone numbers, emails, IRD numbers and card numbers before any prompt leaves the service or any line is logged. Authentication and authorisation sit in front of the agent at the API gateway, so the agent is never exposed directly.',
+        outcome: 'Personal data stays inside our boundary; model providers and logs only see redacted text.',
+        tags: ['Security controls', 'Privacy', 'API gateway', 'Auth'],
+      },
+      {
+        question: 'What if agent costs spiral because of long histories and tool-call loops?',
+        where: 'TradiePulse agent and AI operations platform',
+        problem:
+          'Multi-turn conversations and repeated tool calls inflate token usage without improving answers, and an agent can loop indefinitely.',
+        solution:
+          'A token budget governor enforces a per-request ceiling and a hard cap on tool calls. History is bounded, repeated questions hit a semantic cache, and stable prompt prefixes use prompt caching. Paid generation on the operations platform goes through scripts that enforce monthly and per-job spend caps.',
+        outcome: 'Predictable cost per conversation and a guaranteed exit from runaway loops.',
+        tags: ['Cost control', 'Caching', 'Guardrails'],
+      },
+      {
+        question: 'What if the agent answers from general knowledge instead of what actually worked before?',
+        where: 'TradiePulse agent (Qdrant retrieval)',
+        problem:
+          'Generic model answers ignored local context: which tradespeople had solved similar jobs nearby, and how.',
+        solution:
+          'Before each model call the agent retrieves similar resolved jobs from a Qdrant vector collection and grounds the response in them, then hands structured entities (trade, urgency, location) to a separate matching service rather than letting the model choose a person.',
+        outcome: 'Answers grounded in real outcomes; selection stays deterministic and auditable.',
+        tags: ['Retrieval / RAG', 'Qdrant', 'Tool integration'],
+      },
+      {
+        question: 'What if an autonomous agent publishes, emails or spends money without a human saying yes?',
+        where: 'Always-on AI operations platform (runs 24/7 on my VPS)',
+        problem:
+          'An agent connected to email, cloud drives, GitHub and social APIs can cause real damage with one wrong tool call.',
+        solution:
+          'Tools are integrated through Model Context Protocol (MCP) connectors and narrow CLI scripts, each with its own permission. Anything public or irreversible needs explicit human approval; secrets live in a single locked-down file the agent never prints; every task is registered and visible on a live dashboard. A lead agent hands coding tasks to a second model and a different model reviews the result, similar in spirit to agent-to-agent (A2A) task handoffs.',
+        outcome: 'Useful autonomy with a human in the loop for every action that matters.',
+        tags: ['MCP', 'Agent interoperability', 'Security controls', 'Observability'],
+      },
+      {
+        question: 'What if the "best" model is picked by hype rather than tested against the job?',
+        where: 'AI operations platform and Master of AI coursework',
+        problem:
+          'Different tasks need different trade-offs between quality, latency, cost and features. One model for everything wastes money or quality.',
+        solution:
+          'Routing is decided per task type and reviewed against real output: a light tier for edits and summaries, a heavy tier for coding and design, and a separate model as judge that scores generated work against a rubric before anything is used. Model and price choices are checked against official documentation before changes.',
+        outcome: 'Each platform and provider earns its place on measured results, which is how I would assess options against a customer\'s requirements.',
+        tags: ['Platform evaluation', 'LLM-as-judge', 'Benchmarking'],
+      },
+    ],
+  },
+  {
+    title: 'Enterprise delivery for clients',
+    intro:
+      'Nine years of production software in consulting and customer-facing roles: the integration, security and delivery discipline that production AI depends on.',
+    cases: [
+      {
+        question: 'What if payment and reporting APIs slow down under peak load for millions of daily users?',
+        where: 'Aperia Solutions, client Fiserv (2024–2026)',
+        problem:
+          'Real-time updates for payment and reporting services were too slow at peak, and every slow read went straight to the database.',
+        solution:
+          'Profiled and optimised the Java/Spring Boot REST APIs and enterprise integrations, and added a Redis caching layer for hot reads.',
+        outcome: 'Response time improved by about 40% under peak load; average read latency dropped by more than 80%.',
+        tags: ['APIs', 'Enterprise integration', 'Java', 'Redis'],
+      },
+      {
+        question: 'What if a platform upgrade on live client services risks breaking integrations nobody fully remembers?',
+        where: 'Aperia Solutions, client Fiserv',
+        problem:
+          'Services on Java 11 needed to move to Java 21 without disrupting a client\'s production payment flows.',
+        solution:
+          'Led the upgrade end to end: requirements, design, build, testing and documentation, with automated build-test-deploy pipelines catching regressions before release. Reviewed changes and explained technical trade-offs to internal and client stakeholders.',
+        outcome: 'Upgrade delivered on the client\'s production services, backed by repeatable CI/CD.',
+        tags: ['Technical leadership', 'Code review', 'CI/CD', 'DevOps'],
+      },
+      {
+        question: 'What if a national government system serving 100 million people is too slow to process licences?',
+        where: 'TigerIT Bangladesh (2016–2019)',
+        problem:
+          'Licence processing for a population-scale system took too long, and operations had little real-time visibility.',
+        solution:
+          'Built on Java, Spring Boot, Oracle and WebLogic, plus automated test suites and reporting pipelines using SparkSQL and Kafka over 35 TB of data.',
+        outcome: 'Licence processing time cut by about 30%, with real-time operational insight.',
+        tags: ['Government scale', 'Data pipelines', 'Kafka', 'Spark'],
+      },
+      {
+        question: 'What if a business is making recommendations on gut feel when the data already holds the answer?',
+        where: 'Vantage Labs (2019–2023, promoted to Senior)',
+        problem:
+          'Large volumes of performance data were not being used to guide athlete recommendations.',
+        solution:
+          'Led Python data pipelines on Hadoop and Spark, delivered alongside Java/Spring Boot services, React front ends and two React Native apps, deployed on AWS (Lambda, S3) with monitoring.',
+        outcome: 'Data-driven recommendations lifted revenue by about 9.7% a year.',
+        tags: ['Python', 'AWS', 'Data solutions', 'Customer-facing'],
+      },
+    ],
+  },
+];
+---
+
+<section id="production-ai" class="py-12 sm:py-16 bg-[#eef4f0]/60 dark:bg-[#0c1812]/50 border-y border-[#3b5446]/15 dark:border-[#52b788]/15">
+  <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+    <div class="max-w-3xl mx-auto text-center mb-8 sm:mb-10">
+      <span class="text-xs font-mono font-bold uppercase tracking-wider text-[#2d6a4f] dark:text-[#52b788]">
+        Production Problems, Solved
+      </span>
+      <h2 class="text-3xl sm:text-4xl font-extrabold text-[#12221a] dark:text-white tracking-tight mt-1">
+        What happens when it breaks in production?
+      </h2>
+      <p class="text-sm text-[#3b5446] dark:text-[#a3c4b2] mt-2">
+        Real problems from my past roles and live systems, each framed as the question a customer would ask, followed by what I built.
+      </p>
+    </div>
+
+    {groups.map((group) => (
+      <div class="mb-10 last:mb-0">
+        <div class="max-w-5xl mx-auto mb-4">
+          <h3 class="text-xl font-bold text-[#12221a] dark:text-white">{group.title}</h3>
+          <p class="text-xs sm:text-sm text-[#3b5446] dark:text-[#a3c4b2] mt-1">{group.intro}</p>
+        </div>
+        <div class="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4">
+          {group.cases.map((c) => (
+            <article class="rounded-3xl border border-[#3b5446]/15 dark:border-[#52b788]/20 bg-white/90 dark:bg-[#0e1d16]/90 p-5 sm:p-6 shadow-sm hover:border-[#52b788]/40 transition flex flex-col">
+              <div class="flex items-start gap-2.5 mb-2">
+                <HelpCircle className="w-5 h-5 shrink-0 text-[#2d6a4f] dark:text-[#52b788] mt-0.5" />
+                <h4 class="text-sm sm:text-base font-bold text-[#12221a] dark:text-white leading-snug">{c.question}</h4>
+              </div>
+              <p class="flex items-center gap-1.5 text-[11px] font-mono text-[#60796d] dark:text-[#8aa596] mb-3">
+                <Building2 className="w-3.5 h-3.5" />
+                <span>{c.where}</span>
+              </p>
+              <p class="text-xs text-[#3b5446] dark:text-[#c3d9cc] mb-2">
+                <strong class="text-[#12221a] dark:text-white">The problem: </strong>{c.problem}
+              </p>
+              <p class="text-xs text-[#3b5446] dark:text-[#c3d9cc] mb-3">
+                <strong class="text-[#12221a] dark:text-white">The solution: </strong>{c.solution}
+              </p>
+              <div class="rounded-2xl border border-[#52b788]/30 bg-[#52b788]/10 p-3 mb-3 flex items-start gap-2 text-xs text-[#1e382b] dark:text-[#d8e8dc] font-medium">
+                <Wrench className="w-4 h-4 shrink-0 text-[#2d6a4f] dark:text-[#52b788] mt-0.5" />
+                <span><strong>Result:</strong> {c.outcome}</span>
+              </div>
+              <div class="mt-auto flex flex-wrap gap-1.5">
+                {c.tags.map((t) => (
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#2d6a4f]/10 dark:bg-[#52b788]/15 text-[#2d6a4f] dark:text-[#95d5b2]">{t}</span>
+                ))}
+              </div>
+            </article>
+          ))}
+        </div>
+      </div>
+    ))}
+  </div>
+</section>

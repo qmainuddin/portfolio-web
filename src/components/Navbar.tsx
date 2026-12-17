@@ -95,6 +95,7 @@ export default function Navbar() {
     { label: 'About', href: '#about', id: 'about' },
     { label: 'Values', href: '#values', id: 'values' },
     { label: 'Skills', href: '#skills', id: 'skills' },
+    { label: 'Case Studies', href: '#production-ai', id: 'production-ai' },
     { label: 'Experience', href: '#experience', id: 'experience' },
     { label: 'Projects', href: '#projects', id: 'projects' },
   ];
