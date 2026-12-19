@@ -1,174 +1,300 @@
 /**
- * Supabase storage for overseas visitor logs and admin access logs.
+ * Postgres storage for overseas visitor logs, notification emails and admin access logs.
+ * Uses DATABASE_URL (the stack Postgres on the VPS). Tables are created on first use.
  *
- * The working copy always lives in memory + data/visitors.json (Docker volume), so the
- * site keeps working if Supabase is down or paused. Every change is also copied to
- * Supabase (tables in src/lib/db-schema.sql) as the permanent record. Writes that fail
- * are kept in a bounded queue and retried.
+ * The server keeps the last 30 days of visitors in memory for fast updates; every change is
+ * written to the database within a few seconds. If the database is briefly unreachable,
+ * writes wait in a bounded in-memory queue and are retried.
  */
-import { getSupabaseClient } from './supabase';
-import type { VisitorRecord, VisitorEvent } from './visitors';
+import pg from 'pg';
+import type { VisitorRecord, VisitorEvent, EmailLogEntry, AccessLogEntry } from './visitors';
 
-const RETRY_LIMIT = 5000;
-let downUntil = 0;
+let pool: pg.Pool | null = null;
+let ready: Promise<void> | null = null;
 let lastError = '';
+let downUntil = 0;
 
 export function dbEnabled(): boolean {
-  if (process.env.VITEST || process.env.NODE_ENV === 'test') return false;
-  return !!getSupabaseClient();
+  return !!process.env.DATABASE_URL && !process.env.VITEST && process.env.NODE_ENV !== 'test';
 }
 
-/** True when Supabase is configured and the last call did not fail in the past 5 minutes. */
 export function dbHealthy(): boolean {
   return dbEnabled() && Date.now() >= downUntil;
 }
 
 export function dbStatus(): string {
-  if (!dbEnabled()) return 'server file (Supabase not configured)';
-  if (!dbHealthy()) return `server file; Supabase unreachable (${lastError || 'error'}), retrying`;
-  return 'Supabase + server file';
+  if (!dbEnabled()) return 'memory only (DATABASE_URL not set)';
+  if (!dbHealthy()) return `database unreachable (${lastError}); changes queued for retry`;
+  return 'database';
 }
 
-function fail(err: unknown): never {
+function getPool(): pg.Pool {
+  if (!pool) {
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 5000 });
+    pool.on('error', err => console.warn('[VisitorDB] pool error:', err.message));
+  }
+  return pool;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS visitors (
+  visitor_id      text PRIMARY KEY,
+  country_code    text,
+  country         text,
+  city            text,
+  ip              text,
+  first_seen_at   timestamptz NOT NULL,
+  last_signal_at  timestamptz NOT NULL,
+  last_activity   text,
+  data            jsonb NOT NULL,
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS visitors_last_signal_idx ON visitors (last_signal_at DESC);
+CREATE TABLE IF NOT EXISTS visitor_events (
+  id          bigserial PRIMARY KEY,
+  visitor_id  text NOT NULL,
+  tab_id      text,
+  at          timestamptz NOT NULL,
+  text        text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS visitor_events_visitor_idx ON visitor_events (visitor_id, at);
+CREATE TABLE IF NOT EXISTS visitor_emails (
+  id             bigserial PRIMARY KEY,
+  kind           text NOT NULL,
+  sent_at        timestamptz NOT NULL DEFAULT now(),
+  subject        text,
+  visitor_count  int,
+  ok             boolean
+);
+CREATE INDEX IF NOT EXISTS visitor_emails_sent_idx ON visitor_emails (sent_at DESC);
+CREATE TABLE IF NOT EXISTS admin_access (
+  id          bigserial PRIMARY KEY,
+  at          timestamptz NOT NULL DEFAULT now(),
+  kind        text NOT NULL,
+  ip          text,
+  location    text,
+  user_agent  text,
+  view        text,
+  details     jsonb
+);
+CREATE INDEX IF NOT EXISTS admin_access_at_idx ON admin_access (at DESC);
+CREATE TABLE IF NOT EXISTS visitor_state (
+  key    text PRIMARY KEY,
+  value  jsonb NOT NULL
+);`;
+
+function markDown(err: unknown): void {
   lastError = (err as any)?.message || String(err);
-  downUntil = Date.now() + 5 * 60 * 1000;
-  throw err instanceof Error ? err : new Error(lastError);
+  downUntil = Date.now() + 60 * 1000;
 }
 
-function check<T>(res: { data: T; error: any }): T {
-  if (res.error) fail(res.error);
-  downUntil = 0;
-  return res.data;
+export function ensureSchema(): Promise<void> {
+  if (!ready) {
+    ready = getPool()
+      .query(SCHEMA)
+      .then(() => {
+        downUntil = 0;
+      })
+      .catch(err => {
+        ready = null;
+        markDown(err);
+        throw err;
+      });
+  }
+  return ready;
 }
 
-interface Pending {
-  visitors: Map<string, VisitorRecord>;
-  events: { visitorId: string; event: VisitorEvent }[];
-  emails: { kind: string; subject: string; visitor_count: number; ok: boolean; sent_at: string }[];
-  access: Record<string, unknown>[];
+export async function loadRecent(sinceIso: string): Promise<{ visitors: VisitorRecord[]; state: Record<string, unknown> }> {
+  await ensureSchema();
+  const p = getPool();
+  const v = await p.query('SELECT data FROM visitors WHERE last_signal_at >= $1', [sinceIso]);
+  const s = await p.query('SELECT key, value FROM visitor_state');
+  const state: Record<string, unknown> = {};
+  for (const r of s.rows) state[r.key] = r.value;
+  return { visitors: v.rows.map(r => r.data as VisitorRecord), state };
 }
-const pending: Pending = { visitors: new Map(), events: [], emails: [], access: [] };
-let flushing = false;
 
-export function queueVisitors(visitors: VisitorRecord[], events: { visitorId: string; event: VisitorEvent }[]): void {
+export async function countVisitors(): Promise<number> {
+  await ensureSchema();
+  const r = await getPool().query('SELECT count(*)::int AS n FROM visitors');
+  return r.rows[0].n;
+}
+
+// ---------------------------------------------------------------------------
+// Write queue
+// ---------------------------------------------------------------------------
+const MAX_QUEUED_EVENTS = 20000;
+const queue = {
+  visitors: new Map<string, VisitorRecord>(),
+  events: [] as { visitorId: string; event: VisitorEvent }[],
+  emails: [] as EmailLogEntry[],
+  access: [] as { entry: AccessLogEntry; details: unknown }[],
+  state: null as Record<string, unknown> | null,
+};
+let flushing: Promise<void> | null = null;
+
+export function queueWrite(part: {
+  visitors?: VisitorRecord[];
+  events?: { visitorId: string; event: VisitorEvent }[];
+  email?: EmailLogEntry;
+  access?: { entry: AccessLogEntry; details: unknown };
+  state?: Record<string, unknown>;
+}): void {
   if (!dbEnabled()) return;
-  for (const v of visitors) pending.visitors.set(v.visitorId, v);
-  pending.events.push(...events);
-  if (pending.events.length > RETRY_LIMIT) pending.events.splice(0, pending.events.length - RETRY_LIMIT);
+  part.visitors?.forEach(v => queue.visitors.set(v.visitorId, v));
+  if (part.events?.length) {
+    queue.events.push(...part.events);
+    if (queue.events.length > MAX_QUEUED_EVENTS) queue.events.splice(0, queue.events.length - MAX_QUEUED_EVENTS);
+  }
+  if (part.email) queue.emails.push(part.email);
+  if (part.access) queue.access.push(part.access);
+  if (part.state) queue.state = part.state;
   void flush();
 }
 
-export async function flush(): Promise<void> {
-  if (flushing || !dbHealthy()) return;
-  const sb = getSupabaseClient();
-  if (!sb) return;
-  flushing = true;
+export function flush(): Promise<void> {
+  if (!dbEnabled()) return Promise.resolve();
+  if (flushing) return flushing;
+  if (!dbHealthy()) return Promise.resolve();
+  flushing = doFlush().finally(() => {
+    flushing = null;
+  });
+  return flushing;
+}
+
+async function doFlush(): Promise<void> {
+  const visitors = [...queue.visitors.values()];
+  const events = queue.events.slice();
+  const emails = queue.emails.slice();
+  const access = queue.access.slice();
+  const state = queue.state;
+  if (!visitors.length && !events.length && !emails.length && !access.length && !state) return;
+
+  let client: pg.PoolClient | null = null;
   try {
-    if (pending.visitors.size) {
-      const batch = [...pending.visitors.values()];
-      check(
-        await sb.from('visitors').upsert(
-          batch.map(v => ({
-            visitor_id: v.visitorId,
-            country_code: v.geo.country_code,
-            country: v.geo.country,
-            city: v.geo.city,
-            ip: v.ips.join(', '),
-            first_seen_at: v.firstSeenAt,
-            last_signal_at: v.lastSignalAt,
-            last_activity: v.lastActivity,
-            data: v,
-            updated_at: new Date().toISOString(),
-          })),
-          { onConflict: 'visitor_id' }
-        )
+    await ensureSchema();
+    client = await getPool().connect();
+    await client.query('BEGIN');
+    for (const v of visitors) {
+      await client.query(
+        `INSERT INTO visitors (visitor_id, country_code, country, city, ip, first_seen_at, last_signal_at, last_activity, data, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+         ON CONFLICT (visitor_id) DO UPDATE SET country_code=$2, country=$3, city=$4, ip=$5,
+           last_signal_at=$7, last_activity=$8, data=$9, updated_at=now()`,
+        [v.visitorId, v.geo.country_code, v.geo.country, v.geo.city, v.ips.join(', '), v.firstSeenAt, v.lastSignalAt, v.lastActivity, JSON.stringify(v)]
       );
-      batch.forEach(v => {
-        if (pending.visitors.get(v.visitorId) === v) pending.visitors.delete(v.visitorId);
+    }
+    for (let i = 0; i < events.length; i += 500) {
+      const chunk = events.slice(i, i + 500);
+      const values: unknown[] = [];
+      const rows = chunk.map(({ visitorId, event }, j) => {
+        values.push(visitorId, event.tabId, event.at, event.text);
+        return `($${j * 4 + 1},$${j * 4 + 2},$${j * 4 + 3},$${j * 4 + 4})`;
       });
+      await client.query(`INSERT INTO visitor_events (visitor_id, tab_id, at, text) VALUES ${rows.join(',')}`, values);
     }
-    while (pending.events.length) {
-      const chunk = pending.events.slice(0, 500);
-      check(
-        await sb.from('visitor_events').insert(
-          chunk.map(({ visitorId, event }) => ({ visitor_id: visitorId, tab_id: event.tabId, at: event.at, text: event.text }))
-        )
-      );
-      pending.events.splice(0, chunk.length);
+    for (const e of emails) {
+      await client.query('INSERT INTO visitor_emails (kind, sent_at, subject, visitor_count, ok) VALUES ($1,$2,$3,$4,$5)', [
+        e.kind,
+        e.sent_at,
+        e.subject,
+        e.visitor_count,
+        e.ok,
+      ]);
     }
-    if (pending.emails.length) {
-      const chunk = pending.emails.slice();
-      check(await sb.from('visitor_emails').insert(chunk));
-      pending.emails.splice(0, chunk.length);
+    for (const { entry, details } of access) {
+      await client.query('INSERT INTO admin_access (at, kind, ip, location, user_agent, view, details) VALUES ($1,$2,$3,$4,$5,$6,$7)', [
+        entry.at,
+        entry.kind,
+        entry.ip,
+        entry.location,
+        entry.user_agent,
+        entry.view || null,
+        JSON.stringify(details ?? null),
+      ]);
     }
-    if (pending.access.length) {
-      const chunk = pending.access.slice();
-      check(await sb.from('admin_access').insert(chunk));
-      pending.access.splice(0, chunk.length);
+    if (state) {
+      for (const [key, value] of Object.entries(state)) {
+        await client.query('INSERT INTO visitor_state (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2', [
+          key,
+          JSON.stringify(value),
+        ]);
+      }
     }
+    await client.query('COMMIT');
+
+    // Remove what was written (newer updates queued meanwhile stay).
+    visitors.forEach(v => {
+      if (queue.visitors.get(v.visitorId) === v) queue.visitors.delete(v.visitorId);
+    });
+    queue.events.splice(0, events.length);
+    queue.emails.splice(0, emails.length);
+    queue.access.splice(0, access.length);
+    if (queue.state === state) queue.state = null;
+    downUntil = 0;
   } catch (err) {
-    console.warn('[VisitorDB] Supabase write failed; kept for retry:', lastError);
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    markDown(err);
+    console.warn('[VisitorDB] write failed, will retry:', lastError);
   } finally {
-    flushing = false;
+    client?.release();
   }
 }
 
-export async function logEmail(kind: string, subject: string, visitorCount: number, ok: boolean): Promise<void> {
-  if (!dbEnabled()) return;
-  pending.emails.push({ kind, subject, visitor_count: visitorCount, ok, sent_at: new Date().toISOString() });
-  if (pending.emails.length > 500) pending.emails.shift();
-  void flush();
-}
-
-export async function logAdminAccess(kind: string, ip: string, location: string, userAgent: string, details: unknown): Promise<void> {
-  if (!dbEnabled()) return;
-  pending.access.push({ at: new Date().toISOString(), kind, ip, location, user_agent: userAgent, details });
-  if (pending.access.length > 1000) pending.access.shift();
-  void flush();
-}
-
-/** Older history beyond what the server keeps in memory (30 days). */
+// ---------------------------------------------------------------------------
+// Reads for the admin console
+// ---------------------------------------------------------------------------
 export async function listVisitors(opts: { hours: number; offset: number; limit: number; search: string }): Promise<{
   rows: VisitorRecord[];
   total: number;
 }> {
-  const sb = getSupabaseClient();
-  if (!sb || !dbHealthy()) throw new Error('Supabase unavailable');
+  await ensureSchema();
   const since = new Date(Date.now() - opts.hours * 3600 * 1000).toISOString();
-  let q = sb
-    .from('visitors')
-    .select('data', { count: 'exact' })
-    .gte('last_signal_at', since)
-    .order('last_signal_at', { ascending: false })
-    .range(opts.offset, opts.offset + opts.limit - 1);
+  const params: unknown[] = [since];
+  let where = 'last_signal_at >= $1';
   if (opts.search) {
-    const s = opts.search.replace(/[%,()]/g, ' ');
-    q = q.or(`ip.ilike.%${s}%,country.ilike.%${s}%,city.ilike.%${s}%,country_code.ilike.%${s}%,last_activity.ilike.%${s}%,visitor_id.eq.${s}`);
+    params.push(`%${opts.search}%`);
+    where += ` AND (ip ILIKE $2 OR country ILIKE $2 OR city ILIKE $2 OR country_code ILIKE $2 OR last_activity ILIKE $2 OR visitor_id ILIKE $2)`;
   }
-  const res = await q;
-  const data = check(res as any) as { data: VisitorRecord }[];
-  return { rows: (data || []).map(r => r.data), total: res.count ?? data.length };
+  const p = getPool();
+  const total = await p.query(`SELECT count(*)::int AS n FROM visitors WHERE ${where}`, params);
+  params.push(Math.max(0, opts.offset), Math.min(100, Math.max(1, opts.limit)));
+  const rows = await p.query(
+    `SELECT data FROM visitors WHERE ${where} ORDER BY last_signal_at DESC OFFSET $${params.length - 1} LIMIT $${params.length}`,
+    params
+  );
+  return { rows: rows.rows.map(r => r.data as VisitorRecord), total: total.rows[0].n };
+}
+
+export async function getVisitor(id: string): Promise<VisitorRecord | null> {
+  await ensureSchema();
+  const r = await getPool().query('SELECT data FROM visitors WHERE visitor_id = $1', [id]);
+  return r.rows[0]?.data ?? null;
 }
 
 export async function visitorEvents(visitorId: string, limit = 2000): Promise<VisitorEvent[]> {
-  const sb = getSupabaseClient();
-  if (!sb || !dbHealthy()) throw new Error('Supabase unavailable');
-  const data = check(
-    (await sb.from('visitor_events').select('tab_id, at, text').eq('visitor_id', visitorId).order('at', { ascending: false }).limit(limit)) as any
-  ) as { tab_id: string; at: string; text: string }[];
-  return data.reverse().map(x => ({ tabId: x.tab_id, at: new Date(x.at).toISOString(), text: x.text }));
+  await ensureSchema();
+  const r = await getPool().query('SELECT tab_id, at, text FROM visitor_events WHERE visitor_id = $1 ORDER BY at DESC, id DESC LIMIT $2', [
+    visitorId,
+    limit,
+  ]);
+  return r.rows.reverse().map(x => ({ tabId: x.tab_id, at: new Date(x.at).toISOString(), text: x.text }));
 }
 
-export async function recentEmails(limit = 20): Promise<{ kind: string; sent_at: string; subject: string; visitor_count: number; ok: boolean }[]> {
-  const sb = getSupabaseClient();
-  if (!sb || !dbHealthy()) return [];
-  const res = await sb.from('visitor_emails').select('kind, sent_at, subject, visitor_count, ok').order('sent_at', { ascending: false }).limit(limit);
-  return res.error ? [] : (res.data as any[]);
+export async function recentEmails(limit = 15): Promise<EmailLogEntry[]> {
+  await ensureSchema();
+  const r = await getPool().query('SELECT kind, sent_at, subject, visitor_count, ok FROM visitor_emails ORDER BY sent_at DESC LIMIT $1', [limit]);
+  return r.rows.map(x => ({ ...x, sent_at: new Date(x.sent_at).toISOString() }));
 }
 
-export async function recentAccess(limit = 30): Promise<{ at: string; kind: string; ip: string; location: string; user_agent: string }[]> {
-  const sb = getSupabaseClient();
-  if (!sb || !dbHealthy()) return [];
-  const res = await sb.from('admin_access').select('at, kind, ip, location, user_agent').order('at', { ascending: false }).limit(limit);
-  return res.error ? [] : (res.data as any[]);
+export async function recentAccess(limit = 30): Promise<AccessLogEntry[]> {
+  await ensureSchema();
+  const r = await getPool().query('SELECT at, kind, ip, location, user_agent, view FROM admin_access ORDER BY at DESC LIMIT $1', [limit]);
+  return r.rows.map(x => ({ ...x, at: new Date(x.at).toISOString() }));
+}
+
+export async function closeDb(): Promise<void> {
+  await pool?.end().catch(() => {});
+  pool = null;
+  ready = null;
 }

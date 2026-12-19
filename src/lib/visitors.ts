@@ -7,12 +7,12 @@
  * outside New Zealand arrives, and sends a digest every 4 hours of every overseas visitor
  * with activity in that window, until their tabs are closed.
  *
- * State lives in memory and is saved to data/visitors.json (a Docker volume in production).
+ * The last 30 days live in memory for fast updates; everything is stored in Postgres (visitor-db.ts).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GeoLocationInfo } from './traffic';
-import { queueVisitors, logEmail as dbLogEmail, logAdminAccess as dbLogAccess } from './visitor-db';
+import { dbEnabled, loadRecent, countVisitors, queueWrite, flush } from './visitor-db';
 
 // ---------------------------------------------------------------------------
 // Tunables
@@ -148,8 +148,6 @@ export interface VisitorStore {
   alertWindow: { hour: string; count: number };
   ipAlertedAt: Record<string, string>;
   suppressedAlerts: number;
-  emailLog?: EmailLogEntry[];
-  accessLog?: AccessLogEntry[];
 }
 
 export interface EmailLogEntry {
@@ -189,57 +187,73 @@ function emptyStore(now: Date): VisitorStore {
 }
 
 let store: VisitorStore | null = null;
+let initPromise: Promise<void> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 const dirtyIds = new Set<string>();
 let pendingEvents: { visitorId: string; event: VisitorEvent }[] = [];
 
-function storeFile(): string {
-  return path.join(process.env.VISITOR_DATA_DIR || path.resolve(process.cwd(), 'data'), 'visitors.json');
-}
-
-/** In-memory store, loaded from data/visitors.json on first use. */
+/** In-memory working set (call initStore first so it is loaded from the database). */
 export function getStore(now = new Date()): VisitorStore {
-  if (store) return store;
-  store = emptyStore(now);
-  if (!isTest()) {
-    try {
-      const file = storeFile();
-      if (fs.existsSync(file)) {
-        const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
-        if (parsed && typeof parsed === 'object' && parsed.visitors) store = { ...store, ...parsed };
-      }
-    } catch (err) {
-      console.warn('[Visitors] Could not read visitors.json, starting empty:', err);
-    }
-  }
-  return store!;
+  if (!store) store = emptyStore(now);
+  return store;
 }
 
-/** Kept for call sites that await initialisation; the file store loads synchronously. */
+/** Loads the last 30 days from Postgres once per process (retried on failure). */
 export function initStore(now = new Date()): Promise<void> {
   getStore(now);
-  return Promise.resolve();
+  if (!dbEnabled()) return Promise.resolve();
+  if (!initPromise) {
+    initPromise = (async () => {
+      const s = getStore(now);
+      await importLegacyFile();
+      const { visitors, state } = await loadRecent(new Date(now.getTime() - RETENTION_MS).toISOString());
+      for (const v of visitors) if (!s.visitors[v.visitorId]) s.visitors[v.visitorId] = v;
+      if (typeof state.lastReportAt === 'string') s.lastReportAt = state.lastReportAt;
+      if (state.alertWindow && typeof state.alertWindow === 'object') s.alertWindow = state.alertWindow as VisitorStore['alertWindow'];
+      if (state.ipAlertedAt && typeof state.ipAlertedAt === 'object') s.ipAlertedAt = state.ipAlertedAt as Record<string, string>;
+      if (typeof state.suppressedAlerts === 'number') s.suppressedAlerts = state.suppressedAlerts;
+    })().catch(err => {
+      initPromise = null;
+      console.warn('[Visitors] Could not load from database:', (err as Error).message);
+      throw err;
+    });
+  }
+  return initPromise;
 }
 
-function pushLog<T>(list: T[] | undefined, item: T, max: number): T[] {
-  const out = list || [];
-  out.unshift(item);
-  if (out.length > max) out.length = max;
-  return out;
+/** One-time move of logs written by the earlier file-based version into the database. */
+async function importLegacyFile(): Promise<void> {
+  const file = path.join(process.env.VISITOR_DATA_DIR || path.resolve(process.cwd(), 'data'), 'visitors.json');
+  if (!fs.existsSync(file)) return;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<VisitorStore> & {
+      emailLog?: EmailLogEntry[];
+      accessLog?: AccessLogEntry[];
+    };
+    if ((await countVisitors()) === 0 && parsed.visitors) {
+      const visitors = Object.values(parsed.visitors);
+      queueWrite({
+        visitors,
+        events: visitors.flatMap(v => v.events.map(event => ({ visitorId: v.visitorId, event }))),
+        state: { lastReportAt: parsed.lastReportAt, alertWindow: parsed.alertWindow, ipAlertedAt: parsed.ipAlertedAt, suppressedAlerts: parsed.suppressedAlerts || 0 },
+      });
+      (parsed.emailLog || []).forEach(email => queueWrite({ email }));
+      (parsed.accessLog || []).forEach(entry => queueWrite({ access: { entry, details: null } }));
+      await flush();
+    }
+    fs.renameSync(file, `${file}.imported`);
+    console.info('[Visitors] Imported data/visitors.json into the database');
+  } catch (err) {
+    console.warn('[Visitors] Legacy import skipped:', (err as Error).message);
+  }
 }
 
 export function logEmail(kind: string, subject: string, visitorCount: number, ok: boolean): void {
-  const s = getStore();
-  s.emailLog = pushLog(s.emailLog, { kind, subject, visitor_count: visitorCount, ok, sent_at: new Date().toISOString() }, 200);
-  scheduleSave();
-  void dbLogEmail(kind, subject, visitorCount, ok);
+  queueWrite({ email: { kind, subject, visitor_count: visitorCount, ok, sent_at: new Date().toISOString() } });
 }
 
 export function logAccess(entry: Omit<AccessLogEntry, 'at'>, details: unknown): void {
-  const s = getStore();
-  s.accessLog = pushLog(s.accessLog, { at: new Date().toISOString(), ...entry }, 500);
-  scheduleSave();
-  void dbLogAccess(entry.kind, entry.ip, entry.location, entry.user_agent, details);
+  queueWrite({ access: { entry: { at: new Date().toISOString(), ...entry }, details } });
 }
 
 export function resetStore(now = new Date()): VisitorStore {
@@ -259,30 +273,27 @@ function scheduleSave(): void {
   saveTimer = setTimeout(() => {
     saveTimer = null;
     void saveNow();
-  }, 5000);
+  }, 3000);
 }
 
+/** Hands changed visitors, new events and report state to the database writer. */
 export async function saveNow(): Promise<void> {
   if (isTest() || !store) return;
-  // 1. Working copy on the data volume
-  try {
-    const file = storeFile();
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(store));
-    fs.renameSync(tmp, file);
-  } catch (err) {
-    console.warn('[Visitors] Could not save visitors.json:', err);
-  }
-  // 2. Permanent copy in Supabase (queued and retried if Supabase is down)
   const ids = [...dirtyIds];
   const events = pendingEvents;
   dirtyIds.clear();
   pendingEvents = [];
-  queueVisitors(
-    ids.map(id => store!.visitors[id]).filter(Boolean),
-    events
-  );
+  queueWrite({
+    visitors: ids.map(id => store!.visitors[id]).filter(Boolean),
+    events,
+    state: {
+      lastReportAt: store.lastReportAt,
+      alertWindow: store.alertWindow,
+      ipAlertedAt: store.ipAlertedAt,
+      suppressedAlerts: store.suppressedAlerts,
+    },
+  });
+  await flush();
 }
 
 // ---------------------------------------------------------------------------

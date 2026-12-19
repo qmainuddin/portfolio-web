@@ -1,5 +1,5 @@
 import { maybeSendDigest, saveNow, type Mailer } from './visitors';
-import { flush as flushSupabase } from './visitor-db';
+import { flush as flushDb } from './visitor-db';
 import { sendOwnerNotification } from './email';
 
 export const ownerMailer: Mailer = { send: sendOwnerNotification };
@@ -12,7 +12,7 @@ export function ensureVisitorReportScheduler(): void {
   if (started || process.env.VITEST || process.env.NODE_ENV === 'test') return;
   started = true;
   const tick = () => {
-    void flushSupabase();
+    void flushDb();
     maybeSendDigest(ownerMailer)
       .then(result => {
         if (result === 'sent' || result === 'failed') console.info(`[Visitors] 4-hourly report: ${result}`);

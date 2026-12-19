@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { verifyAdminSession } from '@/lib/auth';
-import { dbHealthy, dbStatus, listVisitors, visitorEvents } from '@/lib/visitor-db';
+import { dbHealthy, dbStatus, listVisitors, visitorEvents, getVisitor, recentEmails, recentAccess } from '@/lib/visitor-db';
 import { getStore, initStore, renderVisitorBlock, summarise, describeUserAgent, type VisitorRecord } from '@/lib/visitors';
 
 export const prerender = false;
@@ -53,14 +53,10 @@ export const GET: APIRoute = async ({ request }) => {
     await initStore(now).catch(() => {});
     const live = getStore(now).visitors;
 
-    const store = getStore(now);
 
     if (id) {
       let v: VisitorRecord | undefined = live[id];
-      if (!v && dbHealthy()) {
-        const r = await listVisitors({ hours: 24 * 3650, offset: 0, limit: 1, search: id }).catch(() => null);
-        v = r?.rows.find(x => x.visitorId === id);
-      }
+      if (!v && dbHealthy()) v = (await getVisitor(id).catch(() => null)) || undefined;
       if (!v) return json({ success: false, error: 'Visitor not found' }, 404);
       let events = v.events;
       if (dbHealthy()) {
@@ -76,13 +72,13 @@ export const GET: APIRoute = async ({ request }) => {
     let rows: VisitorRecord[] | null = null;
     let total = 0;
     let source = 'server';
-    // The server keeps the last 30 days; older ranges come from Supabase.
-    if (hours > 720 && dbHealthy()) {
+    // The database holds everything; memory holds the freshest copy of recent visitors.
+    if (dbHealthy()) {
       const r = await listVisitors({ hours, offset, limit, search }).catch(() => null);
       if (r) {
         rows = r.rows.map(v => live[v.visitorId] || v);
         total = r.total;
-        source = 'supabase';
+        source = 'database';
       }
     }
     if (!rows) {
@@ -101,8 +97,8 @@ export const GET: APIRoute = async ({ request }) => {
       storage: dbStatus(),
       source,
       data: rows.map(v => toItem(v, now)),
-      emails: (store.emailLog || []).slice(0, 15),
-      access: (store.accessLog || []).slice(0, 30),
+      emails: dbHealthy() ? await recentEmails(15).catch(() => []) : [],
+      access: dbHealthy() ? await recentAccess(30).catch(() => []) : [],
       pagination: { total, offset, limit, hours, hasMore: offset + rows.length < total },
     });
   } catch (err) {
