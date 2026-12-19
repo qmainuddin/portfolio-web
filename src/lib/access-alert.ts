@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import { extractClientIp, extractRequestMetadata, resolveIpGeoLocation } from './traffic';
 import { sendOwnerNotification } from './email';
-import { describeUserAgent, esc, fmtTime, logAccess } from './visitors';
+import { describeUserAgent, esc, fmtTime, logAccess, assessVpn } from './visitors';
 
 export type AccessKind = 'signed-in' | 'opened-private-view' | 'code-requested' | 'failed-attempt';
 
@@ -46,9 +46,11 @@ export async function sendAccessAlert(
   const ua = request.headers.get('user-agent') || 'unknown';
   const location = geo ? [geo.city, geo.region, geo.country].filter(x => x && !/^Unknown/.test(x)).join(', ') || 'Unknown location' : 'Unknown location';
   const at = new Date().toISOString();
+  const vpn = geo ? assessVpn(geo) : null;
+  const vpnTag = vpn?.level === 'likely' ? ' [VPN likely]' : vpn?.level === 'possible' ? ' [possible VPN]' : '';
   const view = opts.view || new URL(request.url).pathname;
 
-  logAccess({ kind, ip, location, user_agent: ua, view }, { view, note: opts.note, geo, headers: meta.headers });
+  logAccess({ kind, ip, location, user_agent: ua, view }, { view, note: opts.note, geo, vpn, headers: meta.headers });
 
   const row = (k: string, v: string) =>
     `<tr><td style="padding:4px 10px 4px 0;color:#475569;vertical-align:top;white-space:nowrap">${esc(k)}</td><td style="padding:4px 0;color:#0f172a">${v}</td></tr>`;
@@ -67,6 +69,7 @@ ${opts.note ? row('Detail', esc(opts.note)) : ''}
 ${row('IP address', esc(ip))}
 ${row('Approx. location', `${esc(location)}${geo?.place ? ` (${esc(geo.place)})` : ''}${geo?.latitude != null ? ` &middot; <a href="https://www.google.com/maps?q=${esc(geo.latitude)},${esc(geo.longitude)}">map</a>` : ''}`)}
 ${row('Network / ISP', esc(geo?.isp || '-'))}
+${row('VPN / proxy', vpn ? `<b style="color:${vpn.level === 'likely' ? '#b91c1c' : vpn.level === 'possible' ? '#b45309' : '#0f172a'}">${esc(vpn.label)}</b><br><span style="color:#475569;font-size:12px">${vpn.reasons.map(esc).join('<br>')}</span>` : '-')}
 ${row('Their timezone', esc(geo?.timezone || '-'))}
 ${row('Device', esc(describeUserAgent(ua)))}
 ${row('Browser string', esc(ua))}
@@ -77,7 +80,7 @@ ${row('Came from', esc(request.headers.get('referer') || '-'))}
 <table style="border-collapse:collapse;margin-top:4px">${headerRows}</table>
 </div></body></html>`;
 
-  return sendOwnerNotification(`${TITLES[kind]}: ${location} (${ip})`, html);
+  return sendOwnerNotification(`${TITLES[kind]}: ${location}${vpnTag} (${ip})`, html);
 }
 
 /** Called right after sign-in so the follow-up page load does not send a second email. */

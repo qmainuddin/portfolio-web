@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { verifyAdminSession } from '@/lib/auth';
 import { dbHealthy, dbStatus, listVisitors, visitorEvents, getVisitor, recentEmails, recentAccess } from '@/lib/visitor-db';
-import { getStore, initStore, renderVisitorBlock, summarise, describeUserAgent, type VisitorRecord } from '@/lib/visitors';
+import { getStore, initStore, renderVisitorBlock, summarise, describeUserAgent, assessVpn, type VisitorRecord } from '@/lib/visitors';
 
 export const prerender = false;
 
@@ -16,6 +16,7 @@ function toItem(v: VisitorRecord, now: Date) {
     countryCode: v.geo.country_code,
     ip: v.ips.join(', '),
     isp: v.geo.isp || null,
+    vpn: assessVpn(v.geo, v.meta.timezone, now),
     device: describeUserAgent(v.userAgent),
     firstSeenAt: v.firstSeenAt,
     lastSignalAt: v.lastSignalAt,

@@ -7,6 +7,7 @@ interface VisitorItem {
   countryCode: string;
   ip: string;
   isp: string | null;
+  vpn?: { level: 'likely' | 'possible' | 'none' | 'unknown'; label: string; reasons: string[] };
   device: string;
   firstSeenAt: string;
   lastSignalAt: string;
@@ -180,6 +181,14 @@ export default function VisitorsPanel() {
                 <span className="text-sm font-bold text-white">{v.location}</span>
                 <span className="text-[10px] font-mono text-slate-400">{v.countryCode}</span>
                 {statusBadge(v)}
+                {v.vpn && (v.vpn.level === 'likely' || v.vpn.level === 'possible') && (
+                  <span
+                    title={v.vpn.reasons.join('\n')}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-mono border ${v.vpn.level === 'likely' ? 'bg-rose-500/15 border-rose-500/30 text-rose-300' : 'bg-amber-500/15 border-amber-500/30 text-amber-300'}`}
+                  >
+                    {v.vpn.level === 'likely' ? 'VPN likely' : 'Possible VPN'}
+                  </span>
+                )}
                 {v.clickedLinkedIn && <span className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] text-sky-300">LinkedIn</span>}
                 {v.clickedGitHub && <span className="rounded-full bg-violet-500/15 border border-violet-500/30 px-2 py-0.5 text-[10px] text-violet-300">GitHub</span>}
                 <span className="ml-auto text-slate-400">{openId === v.visitorId ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}</span>

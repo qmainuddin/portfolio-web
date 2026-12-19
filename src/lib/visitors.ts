@@ -371,6 +371,68 @@ export function describeUserAgent(ua: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// VPN / proxy detection
+// ---------------------------------------------------------------------------
+export interface VpnAssessment {
+  level: 'likely' | 'possible' | 'none' | 'unknown';
+  label: string;
+  reasons: string[];
+}
+
+/** UTC offset in minutes for an IANA zone at a given moment, or null if unknown. */
+export function utcOffsetMinutes(timeZone: string | undefined, at = new Date()): number | null {
+  if (!timeZone) return null;
+  try {
+    const name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'shortOffset' })
+      .formatToParts(at)
+      .find(p => p.type === 'timeZoneName')?.value;
+    if (!name) return null;
+    if (name === 'GMT' || name === 'UTC') return 0;
+    const m = name.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
+    if (!m) return null;
+    const mins = parseInt(m[2], 10) * 60 + (m[3] ? parseInt(m[3], 10) : 0);
+    return m[1] === '-' ? -mins : mins;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Combines the IP reputation flags (ip-api: proxy / hosting) with a browser-vs-IP timezone check.
+ * No method is certain: good VPNs use residential IPs, and travellers can have mismatched clocks.
+ */
+export function assessVpn(geo: GeoLocationInfo, browserTimeZone?: string, at = new Date()): VpnAssessment {
+  const reasons: string[] = [];
+  let strong = 0;
+  let weak = 0;
+  if (geo.proxy) {
+    reasons.push('IP is listed as a VPN, proxy or Tor exit');
+    strong++;
+  }
+  if (geo.hosting) {
+    reasons.push(`IP belongs to a hosting / data-centre network${geo.isp ? ` (${geo.isp})` : ''}, where most VPN servers run`);
+    weak++;
+  }
+  const ipOff = utcOffsetMinutes(geo.timezone, at);
+  const brOff = utcOffsetMinutes(browserTimeZone, at);
+  if (ipOff !== null && brOff !== null && ipOff !== brOff) {
+    const fmt = (m: number) => `UTC${m >= 0 ? '+' : '-'}${Math.floor(Math.abs(m) / 60)}${Math.abs(m) % 60 ? ':' + String(Math.abs(m) % 60).padStart(2, '0') : ''}`;
+    reasons.push(`Browser clock is set to ${browserTimeZone} (${fmt(brOff)}) but the IP is in ${geo.timezone} (${fmt(ipOff)}), so the person is probably somewhere else`);
+    strong++;
+  }
+  if (geo.mobile) reasons.push('IP is on a mobile network (location can be less precise)');
+
+  if (strong > 0) {
+    return { level: 'likely', label: 'Likely using a VPN / proxy', reasons };
+  }
+  if (weak > 0) return { level: 'possible', label: 'Possibly using a VPN (data-centre IP)', reasons };
+  if (geo.proxy === undefined && geo.hosting === undefined && brOff === null) {
+    return { level: 'unknown', label: 'VPN check unavailable', reasons };
+  }
+  return { level: 'none', label: 'No VPN signs', reasons: reasons.length ? reasons : ['IP is not flagged and the browser clock matches the IP location'] };
+}
+
+// ---------------------------------------------------------------------------
 // Status
 // ---------------------------------------------------------------------------
 export function tabStatus(tab: TabRecord, now: Date): TabStatus {
@@ -775,6 +837,7 @@ export function renderVisitorBlock(v: VisitorRecord, now: Date, opts: { sinceIso
   const s = summarise(v, now);
   const g = v.geo;
   const visitorTz = v.meta.timezone || g.timezone;
+  const vpn = assessVpn(g, v.meta.timezone, now);
   const localNow = visitorTz ? fmtTime(now.toISOString(), visitorTz) : '-';
   const clicks = v.clicks.filter(c => c.at >= v.visitStartedAt);
   const keyClicks = ['LinkedIn', 'GitHub'].map(k => `${k}: ${clicks.some(c => c.kind === k) ? '<b>yes</b>' : 'no'}`).join(' &middot; ');
@@ -789,6 +852,7 @@ export function renderVisitorBlock(v: VisitorRecord, now: Date, opts: { sinceIso
   <table style="border-collapse:collapse;font-size:13px">
     ${row('IP address', esc(v.ips.join(', ')))}
     ${row('Network / ISP', esc(g.isp || '-'))}
+    ${row('VPN / proxy', `<b style="color:${vpn.level === 'likely' ? '#b91c1c' : vpn.level === 'possible' ? '#b45309' : '#0f172a'}">${esc(vpn.label)}</b><br><span style="color:#475569;font-size:12px">${vpn.reasons.map(esc).join('<br>')}</span>${vpn.level === 'likely' || vpn.level === 'possible' ? '<br><span style="color:#64748b;font-size:12px">The location above is the VPN server, not necessarily where the person is.</span>' : ''}`)}
     ${row('Approx. location', `${esc(g.place || '-')} (${esc(g.country_code)})${g.latitude != null ? ` &middot; <a href="https://www.google.com/maps?q=${esc(g.latitude)},${esc(g.longitude)}">map</a>` : ''} <span style="color:#64748b">IP-based, city-level at best</span>`)}
     ${row('Their timezone / local time', `${esc(visitorTz || '-')} &middot; ${esc(localNow)}`)}
     ${row('Language', esc(v.meta.language || v.acceptLanguage || '-'))}
@@ -827,7 +891,9 @@ ${body}
 
 export function buildArrivalEmail(v: VisitorRecord, now: Date): { subject: string; html: string } {
   const s = summarise(v, now);
-  const subject = `Overseas visitor on your site: ${s.location} (${describeUserAgent(v.userAgent)})`;
+  const vpn = assessVpn(v.geo, v.meta.timezone, now);
+  const vpnTag = vpn.level === 'likely' ? ' [VPN likely]' : vpn.level === 'possible' ? ' [possible VPN]' : '';
+  const subject = `Overseas visitor on your site: ${s.location}${vpnTag} (${describeUserAgent(v.userAgent)})`;
   const intro = `Someone from <b>${esc(s.location)}</b> just opened your website at ${esc(fmtTime(v.visitStartedAt))} NZT. Their activity is being tracked and will appear in the 4-hourly report until their tabs close.`;
   return { subject, html: wrapEmail('New overseas visitor', intro, renderVisitorBlock(v, now)) };
 }

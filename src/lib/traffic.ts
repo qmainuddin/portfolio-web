@@ -33,6 +33,12 @@ export interface GeoLocationInfo {
   country: string;
   country_code: string;
   isp?: string;
+  /** ip-api: known VPN, proxy or Tor exit */
+  proxy?: boolean;
+  /** ip-api: hosting / data centre address (where most VPN servers run) */
+  hosting?: boolean;
+  /** ip-api: mobile network */
+  mobile?: boolean;
   timezone?: string;
   latitude?: number | null;
   longitude?: number | null;
@@ -201,7 +207,7 @@ export async function resolveIpGeoLocation(ip: string, request?: Request): Promi
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2000);
     const res = await fetch(
-      `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,countryCode,regionName,city,district,zip,lat,lon,timezone,isp,org`,
+      `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,countryCode,regionName,city,district,zip,lat,lon,timezone,isp,org,proxy,hosting,mobile`,
       { signal: controller.signal }
     );
     clearTimeout(timeout);
@@ -218,6 +224,9 @@ export async function resolveIpGeoLocation(ip: string, request?: Request): Promi
           country_code: data.countryCode || 'XX',
           isp: data.isp || data.org || undefined,
           timezone: data.timezone || undefined,
+          proxy: data.proxy === true,
+          hosting: data.hosting === true,
+          mobile: data.mobile === true,
           latitude: typeof data.lat === 'number' ? data.lat : null,
           longitude: typeof data.lon === 'number' ? data.lon : null,
         };

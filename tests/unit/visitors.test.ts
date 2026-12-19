@@ -10,6 +10,7 @@ import {
   classifyClick,
   isOverseas,
   renderVisitorBlock,
+  assessVpn,
   REPORT_INTERVAL_MS,
   type TrackPayload,
   type Mailer,
@@ -142,5 +143,45 @@ describe('overseas visitor tracking', () => {
     expect(classifyClick('https://tradiepulse.mainuddintalukdar.cloud', 'Live').kind).toBe('Project: TradiePulse');
     expect(classifyClick(undefined, 'Unlock Resume PDF').kind).toBe('Button');
     expect(classifyClick('https://example.org/a', 'x').kind).toBe('External: example.org');
+  });
+});
+
+describe('VPN detection', () => {
+  const at = new Date('2026-12-19T00:00:00Z');
+  const base: GeoLocationInfo = { place: 'Ashburn', city: 'Ashburn', region: 'Virginia', country: 'United States', country_code: 'US', timezone: 'America/New_York' };
+
+  it('flags IPs listed as VPN / proxy', () => {
+    expect(assessVpn({ ...base, proxy: true }, 'America/New_York', at).level).toBe('likely');
+  });
+
+  it('flags a browser clock that does not match the IP location', () => {
+    const r = assessVpn({ ...base, proxy: false, hosting: false }, 'Asia/Dhaka', at);
+    expect(r.level).toBe('likely');
+    expect(r.reasons.join(' ')).toContain('Asia/Dhaka');
+  });
+
+  it('treats a data-centre IP alone as a possible VPN', () => {
+    expect(assessVpn({ ...base, proxy: false, hosting: true, isp: 'DigitalOcean' }, 'America/New_York', at).level).toBe('possible');
+  });
+
+  it('reports no VPN signs when flags are clear and clocks match (same offset, different zone name)', () => {
+    expect(assessVpn({ ...base, proxy: false, hosting: false }, 'America/Toronto', at).level).toBe('none');
+  });
+
+  it('shows the VPN verdict in the arrival email subject and body', async () => {
+    resetStore(at);
+    const sent: { subject: string; html: string }[] = [];
+    await ingest(
+      {
+        v: 'visitor-vpn-0001', t: 'tab-vpn-0001', l: 'load-vpn-0001', now: at.getTime(),
+        events: [{ type: 'load', at: at.getTime(), path: '/' }],
+        state: { mode: 'active', activeMs: 0, idleMs: 0, hiddenMs: 0, maxScroll: 0, lastInteractionAt: at.getTime(), path: '/' },
+        meta: { timezone: 'Asia/Dhaka' },
+      },
+      { ip: '8.8.8.8', userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0', geo: { ...base, proxy: true, hosting: true }, now: at, mailer: { send: async (subject, html) => (sent.push({ subject, html }), true) } }
+    );
+    expect(sent[0].subject).toContain('[VPN likely]');
+    expect(sent[0].html).toContain('Likely using a VPN');
+    expect(sent[0].html).toContain('not necessarily where the person is');
   });
 });
