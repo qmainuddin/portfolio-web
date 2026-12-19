@@ -4,16 +4,59 @@ export interface AdminUser {
   username: string;
 }
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 const DEFAULT_ADMIN_USERNAME = 'qmain';
-const DEFAULT_ADMIN_PASSWORD = 'D@ng3R-NZ';
 const SESSION_COOKIE_NAME = 'admin_session';
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
+let cachedSecret: string | null = null;
+
+/**
+ * Session signing secret: ADMIN_SESSION_SECRET if set, otherwise a random secret generated once
+ * and kept in the data volume (never in the repository), so session tokens cannot be forged.
+ */
+function getSessionSecret(): string {
+  if (process.env.ADMIN_SESSION_SECRET) return process.env.ADMIN_SESSION_SECRET;
+  if (cachedSecret) return cachedSecret;
+  if (process.env.VITEST || process.env.NODE_ENV === 'test') {
+    cachedSecret = crypto.randomBytes(32).toString('hex');
+    return cachedSecret;
+  }
+  const file = path.join(process.env.VISITOR_DATA_DIR || path.resolve(process.cwd(), 'data'), 'admin-session-secret');
+  try {
+    if (fs.existsSync(file)) {
+      const existing = fs.readFileSync(file, 'utf-8').trim();
+      if (existing.length >= 32) {
+        cachedSecret = existing;
+        return existing;
+      }
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const fresh = crypto.randomBytes(48).toString('hex');
+    fs.writeFileSync(file, fresh, { mode: 0o600 });
+    cachedSecret = fresh;
+  } catch (err) {
+    console.warn('[Auth] Could not persist session secret; sessions will reset on restart:', err);
+    cachedSecret = crypto.randomBytes(48).toString('hex');
+  }
+  return cachedSecret;
+}
+
 function getAdminCredentials() {
   const username = process.env.ADMIN_USERNAME || DEFAULT_ADMIN_USERNAME;
-  const password = process.env.ADMIN_PASSWORD || DEFAULT_ADMIN_PASSWORD;
-  const secret = process.env.ADMIN_SESSION_SECRET || 'mt-admin-portal-secure-secret-2026-auth';
-  return { username, password, secret };
+  const password = process.env.ADMIN_PASSWORD || '';
+  return { username, password, secret: getSessionSecret() };
+}
+
+/** A password step is only used when ADMIN_PASSWORD is configured; the emailed code is always required. */
+export function passwordRequired(): boolean {
+  return !!process.env.ADMIN_PASSWORD;
+}
+
+export function adminUsername(): string {
+  return getAdminCredentials().username;
 }
 
 /**
@@ -31,7 +74,8 @@ function safeStringCompare(a: string, b: string): boolean {
 export function verifyCredentials(username?: string, password?: string): boolean {
   if (!username || !password) return false;
   const creds = getAdminCredentials();
-  
+  if (!creds.password) return false;
+
   const userMatch = safeStringCompare(username.trim(), creds.username.trim());
   const passMatch = safeStringCompare(password.trim(), creds.password.trim());
 
@@ -44,7 +88,8 @@ export function verifyCredentials(username?: string, password?: string): boolean
 export function createSessionToken(username: string): string {
   const { secret } = getAdminCredentials();
   const timestamp = Date.now();
-  const data = `${username}:${timestamp}`;
+  const nonce = crypto.randomBytes(8).toString('hex');
+  const data = `${username}:${timestamp}:${nonce}`;
   const hmac = crypto.createHmac('sha256', secret).update(data).digest('hex');
   const tokenPayload = `${data}:${hmac}`;
   return Buffer.from(tokenPayload).toString('base64url');
@@ -57,9 +102,9 @@ export function verifySessionToken(token: string): { valid: boolean; username?: 
   try {
     const { secret, username: expectedUsername } = getAdminCredentials();
     const decoded = Buffer.from(token, 'base64url').toString('utf-8');
-    const [user, tsStr, hmac] = decoded.split(':');
+    const [user, tsStr, nonce, hmac] = decoded.split(':');
 
-    if (!user || !tsStr || !hmac) {
+    if (!user || !tsStr || !nonce || !hmac) {
       return { valid: false };
     }
 
@@ -76,7 +121,7 @@ export function verifySessionToken(token: string): { valid: boolean; username?: 
     }
 
     // Verify HMAC signature
-    const expectedHmac = crypto.createHmac('sha256', secret).update(`${user}:${tsStr}`).digest('hex');
+    const expectedHmac = crypto.createHmac('sha256', secret).update(`${user}:${tsStr}:${nonce}`).digest('hex');
     const hmacValid = safeStringCompare(hmac, expectedHmac);
 
     return { valid: hmacValid, username: hmacValid ? user : undefined };

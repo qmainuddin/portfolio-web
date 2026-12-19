@@ -5,9 +5,11 @@ import {
   recordTrafficHit,
   shouldTrackRequestPath,
 } from '@/lib/traffic';
+import { ensureVisitorReportScheduler } from '@/lib/visitor-scheduler';
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const { request, url } = context;
+  ensureVisitorReportScheduler();
 
   if (shouldTrackRequestPath(url.pathname)) {
     let clientAddress: string | undefined;

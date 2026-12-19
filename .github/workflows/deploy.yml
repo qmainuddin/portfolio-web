@@ -98,7 +98,8 @@ jobs:
               "RESEND_FROM_EMAIL=${{ secrets.RESEND_FROM_EMAIL || 'Mainuddin Talukdar <career@mainuddintalukdar.cloud>' }}" \
               "RESEND_NOTIFY_EMAIL=${{ secrets.RESEND_NOTIFY_EMAIL }}" \
               "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" \
-              "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" > "$APP_DIR/.env"
+              "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" \
+              "VISITOR_NOTIFY_EMAIL=${{ secrets.VISITOR_NOTIFY_EMAIL }}" > "$APP_DIR/.env"
             echo "🌐 Configuring Docker network & starting containers..."
             docker network inspect stacknet >/dev/null 2>&1 || docker network create stacknet
             cd "$APP_DIR" && docker compose -f docker-compose.prod.yml down --remove-orphans || true

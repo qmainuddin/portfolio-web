@@ -279,6 +279,7 @@ export function shouldTrackRequestPath(pathname: string): boolean {
     pathname.startsWith('/_astro/') ||
     pathname.startsWith('/api/admin/') ||
     pathname.startsWith('/api/health') ||
+    pathname.startsWith('/api/track') ||
     pathname.startsWith('/favicon') ||
     pathname.match(/\.(css|js|map|ico|png|jpg|jpeg|svg|webp|woff|woff2|ttf)$/i)
   ) {

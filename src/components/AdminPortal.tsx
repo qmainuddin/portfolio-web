@@ -1,3 +1,4 @@
+import VisitorsPanel from './VisitorsPanel';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Lock,
@@ -72,13 +73,13 @@ interface TrafficRecord {
 }
 
 interface AdminPortalProps {
-  initialTab?: 'resume' | 'leads' | 'traffic';
+  initialTab?: 'resume' | 'leads' | 'traffic' | 'visitors';
 }
 
 export default function AdminPortal({ initialTab = 'resume' }: AdminPortalProps) {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [adminUsername, setAdminUsername] = useState<string>('qmain');
-  const [activeTab, setActiveTab] = useState<'resume' | 'leads' | 'traffic'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'resume' | 'leads' | 'traffic' | 'visitors'>(initialTab);
 
   // Login Form States
   const [loginUser, setLoginUser] = useState('');
@@ -86,6 +87,18 @@ export default function AdminPortal({ initialTab = 'resume' }: AdminPortalProps)
   const [showPassword, setShowPassword] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [otpStep, setOtpStep] = useState<'request' | 'code'>('request');
+  const [otpChallenge, setOtpChallenge] = useState<string>('');
+  const [otpCode, setOtpCode] = useState<string>('');
+  const [otpSentTo, setOtpSentTo] = useState<string>('');
+  const [needsPassword, setNeedsPassword] = useState<boolean>(false);
+
+  useEffect(() => {
+    fetch('/api/admin/login')
+      .then(r => r.json())
+      .then(d => setNeedsPassword(Boolean(d.passwordRequired)))
+      .catch(() => {});
+  }, []);
 
   // Resume Upload States
   const [resumeStats, setResumeStats] = useState<ResumeStats | null>(null);
@@ -143,27 +156,42 @@ export default function AdminPortal({ initialTab = 'resume' }: AdminPortalProps)
     setLoginError(null);
 
     try {
-      const res = await fetch('/api/admin/login', {
+      if (otpStep === 'request') {
+        const res = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: loginUser.trim(), password: loginPass }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          setLoginError(data.error || 'Could not send a sign-in code.');
+          return;
+        }
+        setOtpChallenge(data.challengeId);
+        setOtpSentTo(data.sentTo || 'your inbox');
+        setOtpCode('');
+        setOtpStep('code');
+        return;
+      }
+
+      const res = await fetch('/api/admin/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: loginUser.trim(),
-          password: loginPass.trim(),
-        }),
+        body: JSON.stringify({ challengeId: otpChallenge, code: otpCode.trim() }),
       });
-
       const data = await res.json();
-
       if (!res.ok || !data.success) {
-        setLoginError(data.error || 'Invalid credentials. Please try again.');
-        setLoginLoading(false);
+        setLoginError(data.error || 'Wrong code. Please try again.');
+        if (/expired|Request a new one/i.test(data.error || '')) setOtpStep('request');
         return;
       }
 
       setIsAuthenticated(true);
-      setAdminUsername(data.user?.username || loginUser);
+      setAdminUsername(data.user?.username || 'admin');
       setLoginUser('');
       setLoginPass('');
+      setOtpCode('');
+      setOtpStep('request');
       checkSession();
     } catch (err: any) {
       setLoginError(err.message || 'Connection error. Please try again.');
@@ -383,47 +411,72 @@ export default function AdminPortal({ initialTab = 'resume' }: AdminPortalProps)
           )}
 
           <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
-                Username
-              </label>
-              <div className="relative">
-                <User className="absolute left-3.5 top-3 w-4 h-4 text-slate-400 pointer-events-none" />
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. qmain"
-                  value={loginUser}
-                  onChange={e => setLoginUser(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700/80 bg-slate-900/90 py-2.5 pl-10 pr-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-3 w-4 h-4 text-slate-400 pointer-events-none" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  placeholder="••••••••••••"
-                  value={loginPass}
-                  onChange={e => setLoginPass(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700/80 bg-slate-900/90 py-2.5 pl-10 pr-10 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition"
-                />
+            {otpStep === 'request' ? (
+              <>
+                <p className="text-xs text-slate-400">
+                  A one-time 6-digit code will be emailed to the owner&apos;s inbox. Every sign-in is reported to the owner.
+                </p>
+                {needsPassword && (
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                      Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-3.5 top-3 w-4 h-4 text-slate-400 pointer-events-none" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        placeholder="••••••••••••"
+                        value={loginPass}
+                        onChange={e => setLoginPass(e.target.value)}
+                        className="w-full rounded-lg border border-slate-700/80 bg-slate-900/90 py-2.5 pl-10 pr-10 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-3 text-slate-400 hover:text-white"
+                        aria-label="Toggle password visibility"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                  Code sent to {otpSentTo}
+                </label>
+                <div className="relative">
+                  <User className="absolute left-3.5 top-3 w-4 h-4 text-slate-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    required
+                    autoFocus
+                    placeholder="123456"
+                    value={otpCode}
+                    onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                    className="w-full rounded-lg border border-slate-700/80 bg-slate-900/90 py-2.5 pl-10 pr-3 text-lg tracking-[0.4em] font-mono text-white placeholder-slate-600 outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition"
+                  />
+                </div>
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-3 text-slate-400 hover:text-white"
-                  aria-label="Toggle password visibility"
+                  onClick={() => {
+                    setOtpStep('request');
+                    setLoginError(null);
+                  }}
+                  className="mt-2 text-[11px] text-slate-400 hover:text-emerald-400"
                 >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  Send a new code
                 </button>
               </div>
-            </div>
+            )}
 
             <div className="pt-2">
               <button
@@ -434,12 +487,12 @@ export default function AdminPortal({ initialTab = 'resume' }: AdminPortalProps)
                 {loginLoading ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Signing in...</span>
+                    <span>{otpStep === 'request' ? 'Sending code...' : 'Checking code...'}</span>
                   </>
                 ) : (
                   <>
                     <ShieldCheck className="w-4 h-4" />
-                    <span>Authenticate</span>
+                    <span>{otpStep === 'request' ? 'Email me a sign-in code' : 'Verify code & sign in'}</span>
                   </>
                 )}
               </button>
@@ -535,6 +588,18 @@ export default function AdminPortal({ initialTab = 'resume' }: AdminPortalProps)
         >
           <Activity className="w-4 h-4" />
           <span>Site Traffic (Last 72h) ({trafficTotal})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('visitors')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            activeTab === 'visitors'
+              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+          }`}
+        >
+          <Globe className="w-4 h-4" />
+          <span>Overseas Visitors</span>
         </button>
 
         <a
@@ -838,6 +903,8 @@ export default function AdminPortal({ initialTab = 'resume' }: AdminPortalProps)
       )}
 
       {/* Tab 3: Site Traffic (Last 72 Hours) */}
+      {activeTab === 'visitors' && <VisitorsPanel />}
+
       {activeTab === 'traffic' && (
         <div className="rounded-2xl border border-slate-800 bg-[#0e1d16] p-6 space-y-6">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">

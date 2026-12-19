@@ -6,36 +6,88 @@ import { POST as logoutPost } from '@/pages/api/admin/logout';
 import { GET as sessionGet } from '@/pages/api/admin/session';
 import { POST as uploadResumePost } from '@/pages/api/admin/upload-resume';
 import { createSessionToken } from '@/lib/auth';
+import { POST as verifyPost } from '@/pages/api/admin/verify';
+import { resetOtpForTests, lastCodeForTests } from '@/lib/otp';
 
 describe('Admin API Endpoints Integration', () => {
-  it('authenticates valid credentials via POST /api/admin/login', async () => {
-    const mockRequest = new Request('http://localhost:4321/api/admin/login', {
+  it('signs in with an emailed one-time code (request code, then verify)', async () => {
+    resetOtpForTests();
+    const req = new Request('http://localhost:4321/api/admin/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'qmain', password: 'D@ng3R-NZ' }),
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.7' },
+      body: JSON.stringify({}),
     });
-
-    const response = await loginPost({ request: mockRequest } as any);
-    expect(response.status).toBe(200);
-
-    const json = await response.json();
+    const res = await loginPost({ request: req } as any);
+    expect(res.status).toBe(200);
+    const json = await res.json();
     expect(json.success).toBe(true);
-    expect(json.user.username).toBe('qmain');
-    expect(response.headers.get('Set-Cookie')).toContain('admin_session=');
+    expect(json.challengeId).toMatch(/^[a-f0-9]{32}$/);
+    expect(res.headers.get('Set-Cookie')).toBeNull();
+
+    const bad = await verifyPost({
+      request: new Request('http://localhost:4321/api/admin/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeId: json.challengeId, code: lastCodeForTests === '000000' ? '111111' : '000000' }),
+      }),
+    } as any);
+    expect(bad.status).toBe(401);
+
+    const ok = await verifyPost({
+      request: new Request('http://localhost:4321/api/admin/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeId: json.challengeId, code: lastCodeForTests }),
+      }),
+    } as any);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('Set-Cookie')).toContain('admin_session=');
+
+    // single use
+    const again = await verifyPost({
+      request: new Request('http://localhost:4321/api/admin/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeId: json.challengeId, code: lastCodeForTests }),
+      }),
+    } as any);
+    expect(again.status).toBe(401);
   });
 
-  it('rejects invalid credentials via POST /api/admin/login with 401', async () => {
-    const mockRequest = new Request('http://localhost:4321/api/admin/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'qmain', password: 'IncorrectPassword' }),
-    });
+  it('requires the password before sending a code when ADMIN_PASSWORD is set', async () => {
+    resetOtpForTests();
+    process.env.ADMIN_PASSWORD = 'pw-for-test';
+    const res = await loginPost({
+      request: new Request('http://localhost:4321/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'IncorrectPassword' }),
+      }),
+    } as any);
+    expect(res.status).toBe(401);
+    const good = await loginPost({
+      request: new Request('http://localhost:4321/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'pw-for-test' }),
+      }),
+    } as any);
+    expect(good.status).toBe(200);
+    delete process.env.ADMIN_PASSWORD;
+  });
 
-    const response = await loginPost({ request: mockRequest } as any);
-    expect(response.status).toBe(401);
-
-    const json = await response.json();
-    expect(json.success).toBe(false);
+  it('rate-limits code requests per IP', async () => {
+    resetOtpForTests();
+    const make = () =>
+      loginPost({
+        request: new Request('http://localhost:4321/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.9' },
+          body: '{}',
+        }),
+      } as any);
+    for (let i = 0; i < 3; i++) expect((await make()).status).toBe(200);
+    expect((await make()).status).toBe(429);
   });
 
   it('rejects unauthenticated access to GET /api/admin/session', async () => {

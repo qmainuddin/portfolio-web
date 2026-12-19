@@ -445,3 +445,26 @@ export async function sendLeadNotificationEmail(params: {
     return { success: false };
   }
 }
+
+/**
+ * Sends an owner-only notification (overseas visitor alerts and 4-hourly reports).
+ * Recipient: VISITOR_NOTIFY_EMAIL, falling back to RESEND_NOTIFY_EMAIL.
+ */
+export async function sendOwnerNotification(subject: string, html: string): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const to = process.env.VISITOR_NOTIFY_EMAIL || process.env.RESEND_NOTIFY_EMAIL;
+  const fromEmail = process.env.RESEND_FROM_EMAIL || 'Mainuddin Talukdar <onboarding@resend.dev>';
+  if (!apiKey || apiKey.startsWith('re_dummy') || !to) {
+    console.info(`[Email Mock Mode] Owner notification: ${subject}`);
+    return true;
+  }
+  try {
+    const resend = new Resend(apiKey);
+    const data = await resend.emails.send({ from: fromEmail, to: [to], subject, html });
+    if (data.error) console.error('[Resend Owner Notify Error]', data.error);
+    return !data.error;
+  } catch (err) {
+    console.error('[Resend Owner Notify Exception]', err);
+    return false;
+  }
+}

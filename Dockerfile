@@ -46,6 +46,9 @@ COPY --from=builder --chown=astro:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=astro:nodejs /app/public ./public
 COPY --from=builder --chown=astro:nodejs /app/package.json ./package.json
 
+# Writable data folder (mounted as a volume in production)
+RUN mkdir -p /app/data && chown astro:nodejs /app/data
+
 # Switch to non-root user
 USER astro
 
