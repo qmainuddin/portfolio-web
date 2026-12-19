@@ -140,6 +140,12 @@ const groups: { title: string; intro: string; cases: Case[] }[] = [
     ],
   },
 ];
+// Visitors outside NZ get the same cases without NZ-specific wording.
+const neutral = (t: string) =>
+  t.replace(' (NZ Privacy Act 2020)', ' (privacy law)').replace('NZ phone numbers', 'phone numbers').replace(/IRD numbers/g, 'tax numbers');
+const shownGroups = Astro.locals.overseas
+  ? groups.map(g => ({ ...g, cases: g.cases.map(c => ({ ...c, question: neutral(c.question), where: neutral(c.where), solution: neutral(c.solution) })) }))
+  : groups;
 ---
 
 <section id="production-ai" class="py-12 sm:py-16 bg-[#eef4f0]/60 dark:bg-[#0c1812]/50 border-y border-[#3b5446]/15 dark:border-[#52b788]/15">
@@ -156,7 +162,7 @@ const groups: { title: string; intro: string; cases: Case[] }[] = [
       </p>
     </div>
 
-    {groups.map((group) => (
+    {shownGroups.map((group) => (
       <div class="mb-10 last:mb-0">
         <div class="max-w-5xl mx-auto mb-4">
           <h3 class="text-xl font-bold text-[#12221a] dark:text-white">{group.title}</h3>

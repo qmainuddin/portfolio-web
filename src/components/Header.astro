@@ -4,6 +4,6 @@ import AppsPreviewModal from './AppsPreviewModal';
 import ResumeModal from './ResumeModal';
 ---
 
-<Navbar client:load />
+<Navbar client:load overseas={Astro.locals.overseas} />
 <AppsPreviewModal client:load />
-<ResumeModal client:load />
+<ResumeModal client:load overseas={Astro.locals.overseas} />

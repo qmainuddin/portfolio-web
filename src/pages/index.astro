@@ -13,7 +13,7 @@ import ProductionAI from '@/components/ProductionAI.astro';
   <Hero />
   <About />
   <MissionValues />
-  <SkillsMatrix client:visible />
+  <SkillsMatrix client:visible overseas={Astro.locals.overseas} />
   <ProductionAI />
   <Experience />
   <Projects />

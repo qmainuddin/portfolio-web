@@ -9,9 +9,14 @@ interface Props {
   canonicalUrl?: string;
 }
 
+const overseas = Astro.locals.overseas;
 const {
-  title = 'Mainuddin Talukdar — AI Engineer & Full-Stack Architect | Christchurch, NZ',
-  description = 'AI Engineer & Full-Stack Architect with 9 years of experience. Master of Artificial Intelligence student at University of Canterbury. Designing deterministic LLM agents, scalable web systems, and cloud architectures.',
+  title = overseas
+    ? 'Mainuddin Talukdar — AI Engineer & Full-Stack Architect'
+    : 'Mainuddin Talukdar — AI Engineer & Full-Stack Architect | Christchurch, NZ',
+  description = overseas
+    ? 'AI Engineer & Full-Stack Architect with 9 years of experience. Designing deterministic LLM agents, scalable web systems, and cloud architectures.'
+    : 'AI Engineer & Full-Stack Architect with 9 years of experience. Master of Artificial Intelligence student at University of Canterbury. Designing deterministic LLM agents, scalable web systems, and cloud architectures.',
   canonicalUrl = 'https://mainuddintalukdar.cloud',
 } = Astro.props;
 ---

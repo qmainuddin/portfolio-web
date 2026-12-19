@@ -6,9 +6,11 @@ export interface SendResumeEmailParams {
   intentCategory: string;
   pdfBuffer: Buffer;
   pdfFilename: string;
+  /** visitor outside NZ: leave out city, NZ study and phone number */
+  international?: boolean;
 }
 
-export function generateResumeEmailHtml(intentCategory: string, name?: string): string {
+export function generateResumeEmailHtml(intentCategory: string, name?: string, international = false): string {
   const categoryGreetingMap: Record<string, string> = {
     Recruiter: "Thank you for reaching out regarding career and engineering leadership opportunities.",
     Client: "Thank you for your interest in technical consulting and architectural delivery.",
@@ -136,7 +138,7 @@ export function generateResumeEmailHtml(intentCategory: string, name?: string): 
   <div class="container">
     <div class="header">
       <h1 class="brand-title">Mainuddin Talukdar</h1>
-      <p class="brand-sub">AI Engineer &bull; Full-Stack Architect &bull; Christchurch, NZ</p>
+      <p class="brand-sub">AI Engineer &bull; Full-Stack Architect${international ? '' : ' &bull; Christchurch, NZ'}</p>
     </div>
     <div class="content">
       <span class="badge">Inquiry Verified: ${intentCategory}</span>
@@ -159,7 +161,7 @@ export function generateResumeEmailHtml(intentCategory: string, name?: string): 
       </div>
 
       <div class="notice-box">
-        💡 <em>This email and attachment were delivered automatically to ensure you receive my resume without delay. I personally review every single inquiry and will be following up with a personal greeting later this week. In the meantime, if you have an urgent role or project and need to reach me immediately, please feel free to call or email me directly using the contact details below.</em>
+        💡 <em>This email and attachment were delivered automatically to ensure you receive my resume without delay. I personally review every single inquiry and will be following up with a personal greeting later this week. In the meantime, if you have an urgent role or project and need to reach me immediately, please feel free to ${international ? 'email me or message me on LinkedIn' : 'call or email me directly'} using the contact details below.</em>
       </div>
 
       <a href="https://mainuddintalukdar.cloud" class="button">Explore Live Portfolio & Architecture &rarr;</a>
@@ -167,11 +169,11 @@ export function generateResumeEmailHtml(intentCategory: string, name?: string): 
       <div class="signature-section">
         <p style="margin: 0 0 6px 0; color: #95d5b2; font-weight: 700;">Thanks and Regards,</p>
         <p style="margin: 0; font-size: 16px; font-weight: 800; color: #ffffff;">Mainuddin Talukdar</p>
-        <p style="margin: 2px 0 0 0; color: #c3d9cc; font-size: 13.5px;">Master of AI</p>
-        <p style="margin: 0; color: #a3c4b2; font-size: 13px;">University of Canterbury</p>
+        <p style="margin: 2px 0 0 0; color: #c3d9cc; font-size: 13.5px;">${international ? 'AI Engineer &amp; Full-Stack Architect' : 'Master of AI'}</p>
+        ${international ? '' : '<p style="margin: 0; color: #a3c4b2; font-size: 13px;">University of Canterbury</p>'}
         
         <div style="margin-top: 12px; padding: 12px 16px; background: #112218; border-radius: 8px; font-size: 13.5px;">
-          <p style="margin: 0 0 5px 0;">📞 <strong>Phone:</strong> <a href="tel:0221218409" style="color: #95d5b2; text-decoration: none;">0221218409</a></p>
+          ${international ? '' : '<p style="margin: 0 0 5px 0;">📞 <strong>Phone:</strong> <a href="tel:0221218409" style="color: #95d5b2; text-decoration: none;">0221218409</a></p>'}
           <p style="margin: 0 0 5px 0;">✉️ <strong>Email:</strong> <a href="mailto:mainuddin.talukdar.global@gmail.com" style="color: #95d5b2; text-decoration: none;">mainuddin.talukdar.global@gmail.com</a></p>
           <p style="margin: 0 0 5px 0;">🔗 <strong>LinkedIn:</strong> <a href="https://www.linkedin.com/in/mainuddintalukdar/" style="color: #52b788; text-decoration: underline;" target="_blank">https://www.linkedin.com/in/mainuddintalukdar/</a></p>
           <p style="margin: 0;">💻 <strong>GitHub:</strong> <a href="https://github.com/qmainuddin" style="color: #52b788; text-decoration: underline;" target="_blank">https://github.com/qmainuddin</a></p>
@@ -180,7 +182,7 @@ export function generateResumeEmailHtml(intentCategory: string, name?: string): 
     </div>
     <div class="footer">
       <p style="margin: 0 0 10px 0; color: #fca5a5; font-size: 12px; line-height: 1.5; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 6px; padding: 8px 12px;">
-        ⚠️ <strong>Disclaimer:</strong> This is an automated delivery email. Please do not reply directly to this message. For any inquiries or direct communication, please contact Mainuddin directly at <a href="mailto:mainuddin.talukdar.global@gmail.com" style="color: #95d5b2; text-decoration: underline;">mainuddin.talukdar.global@gmail.com</a> or phone <a href="tel:0221218409" style="color: #95d5b2; text-decoration: underline;">0221218409</a>.
+        ⚠️ <strong>Disclaimer:</strong> This is an automated delivery email. Please do not reply directly to this message. For any inquiries or direct communication, please contact Mainuddin directly at <a href="mailto:mainuddin.talukdar.global@gmail.com" style="color: #95d5b2; text-decoration: underline;">mainuddin.talukdar.global@gmail.com</a>${international ? '' : ' or phone <a href="tel:0221218409" style="color: #95d5b2; text-decoration: underline;">0221218409</a>'}.
       </p>
       <p style="margin: 0 0 4px 0;">&copy; ${new Date().getFullYear()} Mainuddin Talukdar &bull; <a href="https://mainuddintalukdar.cloud">mainuddintalukdar.cloud</a></p>
       <p style="margin: 0;">Delivered via the Portfolio & Lead Capture Platform.</p>
@@ -377,7 +379,7 @@ export async function sendResumeEmail(
 
   try {
     const resend = new Resend(apiKey);
-    const html = generateResumeEmailHtml(params.intentCategory, params.toName);
+    const html = generateResumeEmailHtml(params.intentCategory, params.toName, params.international);
 
     const replyTo = process.env.RESEND_NOTIFY_EMAIL || process.env.RESEND_REPLY_TO || 'mainuddin.talukdar.global@gmail.com';
 

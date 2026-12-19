@@ -3,9 +3,10 @@ import { Mail, Phone, HelpCircle, CheckCircle2, AlertCircle, Loader2, X, Downloa
 
 interface ResumeModalProps {
   isOpenDefault?: boolean;
+  overseas?: boolean;
 }
 
-export default function ResumeModal({ isOpenDefault = false }: ResumeModalProps) {
+export default function ResumeModal({ isOpenDefault = false, overseas = false }: ResumeModalProps) {
   const [isOpen, setIsOpen] = useState(isOpenDefault);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -125,7 +126,7 @@ export default function ResumeModal({ isOpenDefault = false }: ResumeModalProps)
           setFieldErrors(detailErrors);
         }
       } else {
-        setResultData(data.data || { downloadUrl: '/assets/Mainuddin_Talukdar_Resume.pdf' });
+        setResultData(data.data || { downloadUrl: overseas ? '/assets/Mainuddin_Talukdar_Resume_International.pdf' : '/assets/Mainuddin_Talukdar_Resume.pdf' });
       }
     } catch (err: any) {
       setError(err.message || 'Network error. Please check your connection.');
@@ -249,7 +250,7 @@ export default function ResumeModal({ isOpenDefault = false }: ResumeModalProps)
                     <input
                       id="gate-phone"
                       type="tel"
-                      placeholder="e.g. +64 22 000 0000"
+                      placeholder={overseas ? "e.g. +61 400 000 000" : "e.g. +64 22 000 0000"}
                       value={phone}
                       onChange={e => setPhone(e.target.value)}
                       className={`w-full rounded-xl border bg-[#f4f8f5] dark:bg-[#12241b] py-2.5 pl-10 pr-3 text-sm text-[#12221a] dark:text-white placeholder-[#60796d] dark:placeholder-[#6c8a79] outline-none transition focus:ring-2 focus:ring-[#52b788] ${
@@ -273,7 +274,7 @@ export default function ResumeModal({ isOpenDefault = false }: ResumeModalProps)
                       id="gate-intent"
                       required
                       rows={3}
-                      placeholder="e.g. Inquiring about full-time AI Engineer role in Christchurch, internship R&D, or architectural consulting..."
+                      placeholder={overseas ? "e.g. Inquiring about a full-time AI Engineer role, R&D, or architectural consulting..." : "e.g. Inquiring about full-time AI Engineer role in Christchurch, internship R&D, or architectural consulting..."}
                       value={intent}
                       onChange={e => setIntent(e.target.value)}
                       className={`w-full rounded-xl border bg-[#f4f8f5] dark:bg-[#12241b] py-2.5 pl-10 pr-3 text-sm text-[#12221a] dark:text-white placeholder-[#60796d] dark:placeholder-[#6c8a79] outline-none transition focus:ring-2 focus:ring-[#52b788] ${
@@ -328,7 +329,7 @@ export default function ResumeModal({ isOpenDefault = false }: ResumeModalProps)
 
               <div className="flex flex-col sm:flex-row gap-3">
                 <a
-                  href={resultData.downloadUrl || '/assets/Mainuddin_Talukdar_Resume.pdf'}
+                  href={resultData.downloadUrl || (overseas ? '/assets/Mainuddin_Talukdar_Resume_International.pdf' : '/assets/Mainuddin_Talukdar_Resume.pdf')}
                   download="Mainuddin-Talukdar-Resume.pdf"
                   className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-[#2d6a4f] hover:bg-[#388261] px-4 py-2.5 text-sm font-bold text-white transition shadow-md"
                 >

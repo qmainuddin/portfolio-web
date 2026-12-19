@@ -14,7 +14,7 @@ import { Github, Linkedin, ArrowUp } from 'lucide-react';
           <span class="font-bold text-[#12221a] dark:text-white tracking-tight">Mainuddin Talukdar</span>
         </div>
         <p class="text-xs text-[#60796d] dark:text-[#a3c4b2] mt-1 max-w-md">
-          AI Engineer & Full-Stack Architect &bull; Master of AI Student at University of Canterbury, Christchurch, NZ.
+          {Astro.locals.overseas ? 'AI Engineer & Full-Stack Architect • Open to roles in Australia, available to relocate.' : 'AI Engineer & Full-Stack Architect • Master of AI Student at University of Canterbury, Christchurch, NZ.'}
         </p>
       </div>
 
@@ -22,7 +22,7 @@ import { Github, Linkedin, ArrowUp } from 'lucide-react';
       <div class="flex flex-wrap items-center gap-3">
         <div class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#2d6a4f]/10 dark:bg-[#52b788]/15 border border-[#2d6a4f]/20 dark:border-[#52b788]/30 text-[11px] font-mono text-[#2d6a4f] dark:text-[#95d5b2]">
           <span class="h-1.5 w-1.5 rounded-full bg-[#52b788] animate-pulse" />
-          <span>Available Full-Time in Christchurch</span>
+          <span>{Astro.locals.overseas ? 'Open to roles in Australia' : 'Available Full-Time in Christchurch'}</span>
         </div>
 
         <div class="flex items-center gap-2">

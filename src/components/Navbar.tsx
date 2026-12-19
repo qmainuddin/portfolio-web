@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 
-export default function Navbar() {
+export default function Navbar({ overseas = false }: { overseas?: boolean }) {
   const [isDark, setIsDark] = useState(true);
   const [isAppsOpen, setIsAppsOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -117,7 +117,7 @@ export default function Navbar() {
             </span>
             <span className="text-[10px] font-mono text-[#2d6a4f] dark:text-[#95d5b2] flex items-center gap-1.5 font-medium">
               <span className="h-1.5 w-1.5 rounded-full bg-[#52b788] animate-pulse" />
-              AI Engineer &bull; Christchurch
+              AI Engineer{overseas ? '' : ' • Christchurch'}
             </span>
           </div>
         </a>

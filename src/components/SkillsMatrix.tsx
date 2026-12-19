@@ -94,12 +94,13 @@ const skillsData: SkillItem[] = [
   },
 ];
 
-export default function SkillsMatrix() {
+export default function SkillsMatrix({ overseas = false }: { overseas?: boolean }) {
+  const skills = overseas ? skillsData.map(s => ({ ...s, summary: s.summary.replace(' (NZ Privacy Act 2020)', '') })) : skillsData;
   const [activeFilter, setActiveFilter] = useState<'all' | 'ai' | 'backend' | 'fullstack' | 'cloud' | 'leadership'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   const filteredSkills = useMemo(() => {
-    return skillsData.filter(skill => {
+    return skills.filter(skill => {
       const matchesFilter = activeFilter === 'all' || skill.category === activeFilter;
       const query = searchQuery.toLowerCase().trim();
       const matchesSearch =

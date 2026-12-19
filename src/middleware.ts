@@ -6,7 +6,8 @@ import {
   resolveIpGeoLocation,
   shouldTrackRequestPath,
 } from '@/lib/traffic';
-import { shouldBlockVpn, blockedResponse, vpnBlockEnabled } from '@/lib/vpn-block';
+import { shouldBlockVpn, blockedResponse } from '@/lib/vpn-block';
+import { isOverseasVisitor } from '@/lib/audience';
 import { logAccess } from '@/lib/visitors';
 import { ensureVisitorReportScheduler } from '@/lib/visitor-scheduler';
 
@@ -14,8 +15,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const { request, url } = context;
   ensureVisitorReportScheduler();
 
-  // Block VPN / proxy / Tor visitors before anything else (geo lookups are cached per IP).
-  if (vpnBlockEnabled() && !url.pathname.startsWith('/_astro/') && url.pathname !== '/api/health') {
+  // One cached geo lookup per IP: used for the VPN block and to pick the NZ or international version.
+  context.locals.overseas = false;
+  if (!url.pathname.startsWith('/_astro/') && url.pathname !== '/api/health') {
     let addr: string | undefined;
     try {
       addr = context.clientAddress;
@@ -28,6 +30,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
       logAccess({ kind: 'vpn-blocked', ip, location, user_agent: userAgent, view: url.pathname }, { isp: geo?.isp, geo });
       return blockedResponse(url.pathname.startsWith('/api/'));
     }
+    context.locals.overseas = isOverseasVisitor({ ip, userAgent, geo });
   }
 
   if (shouldTrackRequestPath(url.pathname)) {
@@ -58,5 +61,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
     });
   }
 
-  return next();
+  const response = await next();
+  // Pages differ by visitor country, so never let a shared cache keep one version.
+  if ((response.headers.get('content-type') || '').includes('text/html')) {
+    response.headers.set('Cache-Control', 'private, no-cache');
+  }
+  return response;
 });

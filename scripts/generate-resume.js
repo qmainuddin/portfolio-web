@@ -2,6 +2,10 @@ import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import fs from 'node:fs';
 import path from 'node:path';
 
+// --international: the version served to visitors outside New Zealand.
+// Same facts, but no home address, phone number, NZ visa line, NZ study or referee contact details.
+const INTL = process.argv.includes('--international');
+
 async function createResume() {
   const pdfDoc = await PDFDocument.create();
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -36,7 +40,9 @@ async function createResume() {
   });
   y -= 14;
 
-  const contactLine = 'Upper Riccarton, Christchurch  •  022 121 8409  •  mainuddin.talukdar.global@gmail.com';
+  const contactLine = INTL
+    ? 'mainuddin.talukdar.global@gmail.com'
+    : 'Upper Riccarton, Christchurch  •  022 121 8409  •  mainuddin.talukdar.global@gmail.com';
   page1.drawText(contactLine, {
     x: width / 2 - fontRegular.widthOfTextAtSize(contactLine, 8.5) / 2,
     y,
@@ -56,7 +62,9 @@ async function createResume() {
   });
   y -= 12;
 
-  const visaLine = 'Student visa: up to 25 hours a week during semester and full time over summer break (Nov to Feb) | Based in Christchurch on NZ time';
+  const visaLine = INTL
+    ? 'Seeking roles in Australia  •  Available to relocate'
+    : 'Student visa: up to 25 hours a week during semester and full time over summer break (Nov to Feb) | Based in Christchurch on NZ time';
   page1.drawText(visaLine, {
     x: width / 2 - fontOblique.widthOfTextAtSize(visaLine, 7.8) / 2,
     y,
@@ -134,7 +142,7 @@ async function createResume() {
   y = drawSectionHeader(page1, 'PROFILE', y);
   y = drawParagraph(
     page1,
-    'Full-stack software engineer with nearly nine years of commercial experience, most of it building Java and Spring Boot services behind React front ends for banking, payments and national government systems. My work has centred on the things that decide whether a product survives real customers: latency, reliability, clean data pipelines, test coverage and dependable CI/CD. I am now studying towards a Master of Artificial Intelligence at the University of Canterbury and building LLM applications with RAG, tool calling and MCP, and want to bring both together to take an AI product from pilot to production.',
+    `Full-stack software engineer with nearly nine years of commercial experience, most of it building Java and Spring Boot services behind React front ends for banking, payments and national government systems. My work has centred on the things that decide whether a product survives real customers: latency, reliability, clean data pipelines, test coverage and dependable CI/CD.${INTL ? ' I am now building' : ' I am now studying towards a Master of Artificial Intelligence at the University of Canterbury and building'} LLM applications with RAG, tool calling and MCP, and want to bring both together to take an AI product from pilot to production.`,
     y
   );
   y -= 6;
@@ -235,7 +243,7 @@ async function createResume() {
   y2 = drawSectionHeader(page2, 'VOLUNTEERING', y2);
   page2.drawText('Volunteer Mobile Application Developer, Instrumental Difference', { x: margin, y: y2, size: 8.8, font: fontBold, color: rgb(0.1, 0.15, 0.22) });
   y2 -= 10;
-  page2.drawText('New Zealand  •  Current', { x: margin, y: y2, size: 7.8, font: fontOblique, color: rgb(0.35, 0.4, 0.45) });
+  page2.drawText(INTL ? 'Current' : 'New Zealand  •  Current', { x: margin, y: y2, size: 7.8, font: fontOblique, color: rgb(0.35, 0.4, 0.45) });
   y2 -= 11;
   y2 = drawBullet(page2, 'Developing a music learning platform: a React Native and TypeScript app in which teachers prepare lessons and students join live online classes, starting with violin and designed so further instruments can be added.', y2);
   y2 -= 6;
@@ -249,12 +257,14 @@ async function createResume() {
 
   // Education
   y2 = drawSectionHeader(page2, 'EDUCATION', y2);
-  page2.drawText('Master of Artificial Intelligence', { x: margin, y: y2, size: 8.8, font: fontBold, color: rgb(0.1, 0.15, 0.22) });
-  y2 -= 10;
-  page2.drawText('University of Canterbury, Christchurch  •  current, expected mid-2027', { x: margin, y: y2, size: 7.8, font: fontOblique, color: rgb(0.35, 0.4, 0.45) });
-  y2 -= 10;
-  page2.drawText('Coursework includes COSC440 Deep Learning, building and training neural networks in TensorFlow and Keras.', { x: margin, y: y2, size: 8.0, font: fontRegular, color: rgb(0.2, 0.25, 0.3) });
-  y2 -= 13;
+  if (!INTL) {
+    page2.drawText('Master of Artificial Intelligence', { x: margin, y: y2, size: 8.8, font: fontBold, color: rgb(0.1, 0.15, 0.22) });
+    y2 -= 10;
+    page2.drawText('University of Canterbury, Christchurch  •  current, expected mid-2027', { x: margin, y: y2, size: 7.8, font: fontOblique, color: rgb(0.35, 0.4, 0.45) });
+    y2 -= 10;
+    page2.drawText('Coursework includes COSC440 Deep Learning, building and training neural networks in TensorFlow and Keras.', { x: margin, y: y2, size: 8.0, font: fontRegular, color: rgb(0.2, 0.25, 0.3) });
+    y2 -= 13;
+  }
 
   page2.drawText('Master of Science in Computer Science', { x: margin, y: y2, size: 8.8, font: fontBold, color: rgb(0.1, 0.15, 0.22) });
   y2 -= 10;
@@ -280,13 +290,21 @@ async function createResume() {
     'Shaikh Ahasanul Haque, Software Development Lead (supervisor), Vantage Labs • shaque@vantage.com • +880 1819 484992',
     'Jamie Humphries, Owner, Instrumental Difference (volunteer project) • jamiehumphries2000@yahoo.com.au • 021 0243 1198',
   ];
-  for (const ref of refs) {
-    y2 = drawBullet(page2, ref, y2, 7.8, 9.5);
+  if (INTL) {
+    y2 = drawParagraph(page2, 'Available on request.', y2);
+  } else {
+    for (const ref of refs) {
+      y2 = drawBullet(page2, ref, y2, 7.8, 9.5);
+    }
   }
 
   const pdfBytes = await pdfDoc.save();
-  fs.writeFileSync(path.resolve('public/assets/Mainuddin_Talukdar_Resume.pdf'), pdfBytes);
-  fs.writeFileSync(path.resolve('public/assets/resume-sample.pdf'), pdfBytes);
+  if (INTL) {
+    fs.writeFileSync(path.resolve('public/assets/Mainuddin_Talukdar_Resume_International.pdf'), pdfBytes);
+  } else {
+    fs.writeFileSync(path.resolve('public/assets/Mainuddin_Talukdar_Resume.pdf'), pdfBytes);
+    fs.writeFileSync(path.resolve('public/assets/resume-sample.pdf'), pdfBytes);
+  }
   console.log('Successfully generated latest 2-page resume PDF! Size:', pdfBytes.length, 'bytes');
 }
 

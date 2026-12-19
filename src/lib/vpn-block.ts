@@ -10,8 +10,8 @@
  */
 import type { GeoLocationInfo } from './traffic';
 import { isPrivateIp } from './traffic';
+import { CRAWLER_UA as CRAWLERS } from './audience';
 
-const CRAWLERS = /googlebot|google-inspectiontool|bingbot|duckduckbot|applebot|yandexbot|linkedinbot|facebookexternalhit|twitterbot|slackbot|discordbot|whatsapp|telegrambot/i;
 const EXEMPT_PATHS = /^\/(_astro\/|favicon|robots\.txt|sitemap|api\/health)/;
 
 export function vpnBlockEnabled(): boolean {

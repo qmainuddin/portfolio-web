@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import crypto from 'node:crypto';
 import { analyzeIntent } from '@/lib/ai-intent';
-import { saveResumeRequest, getResumePdfBuffer } from '@/lib/supabase';
+import { saveResumeRequest, getResumePdfBuffer, getInternationalResumePdfBuffer } from '@/lib/supabase';
 import { sendResumeEmail, sendLeadNotificationEmail } from '@/lib/email';
 
 export const prerender = false;
@@ -33,7 +33,8 @@ export const resumeRequestSchema = z.object({
     .max(1000, 'Intent explanation must be under 1000 characters'),
 });
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
+  const international = (locals as App.Locals | undefined)?.overseas === true;
   try {
     const contentType = request.headers.get('content-type') || '';
     let body: any;
@@ -96,7 +97,9 @@ export const POST: APIRoute = async ({ request }) => {
     });
 
     // 5. Fetch Resume Asset Buffer
-    const resumeAsset = await getResumePdfBuffer();
+    // Visitors outside NZ get the international CV (no address, phone or NZ study details).
+    const intlAsset = international ? getInternationalResumePdfBuffer() : null;
+    const resumeAsset = intlAsset ?? (await getResumePdfBuffer());
 
     // 6. Send transactional email (skip sending email if flagged as blatant spam)
     let emailSent = false;
@@ -107,6 +110,7 @@ export const POST: APIRoute = async ({ request }) => {
         intentCategory: intentAnalysis.category,
         pdfBuffer: resumeAsset.buffer,
         pdfFilename: resumeAsset.filename,
+        international,
       });
       emailSent = emailResult.success;
 
@@ -129,7 +133,7 @@ export const POST: APIRoute = async ({ request }) => {
         data: {
           requestId: dbResult.id,
           category: intentAnalysis.category,
-          downloadUrl: '/assets/Mainuddin_Talukdar_Resume.pdf',
+          downloadUrl: intlAsset ? '/assets/Mainuddin_Talukdar_Resume_International.pdf' : '/assets/Mainuddin_Talukdar_Resume.pdf',
           emailDelivered: emailSent,
         },
       }),
