@@ -227,11 +227,11 @@ export default function VisitorsPanel() {
 
       {access.length > 0 && (
         <div>
-          <h3 className="text-sm font-semibold text-white mb-2">Admin area access log</h3>
+          <h3 className="text-sm font-semibold text-white mb-2">Admin access &amp; VPN block log</h3>
           <ul className="space-y-1 text-[11px] font-mono text-slate-400">
             {access.map((a, i) => (
               <li key={i}>
-                {nz(a.at)} &middot; <span className={a.kind === 'failed-attempt' ? 'text-rose-400' : 'text-emerald-400'}>{a.kind}</span> &middot; {a.ip} &middot; {a.location} &middot; {a.view || ''}
+                {nz(a.at)} &middot; <span className={a.kind === 'failed-attempt' || a.kind === 'vpn-blocked' ? 'text-rose-400' : 'text-emerald-400'}>{a.kind}</span> &middot; {a.ip} &middot; {a.location} &middot; {a.view || ''}
               </li>
             ))}
           </ul>
